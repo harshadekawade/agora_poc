@@ -1,29 +1,9 @@
 import 'package:flutter/foundation.dart';
 
 import '../state/call_state.dart';
+import '../state/call_tile.dart';
 
-enum CallTileKind { localCamera, remote }
-
-/// One video slot on screen.
-@immutable
-class CallTile {
-  const CallTile.localCamera() : kind = CallTileKind.localCamera, uid = 0;
-  const CallTile.remote(this.uid) : kind = CallTileKind.remote;
-
-  final CallTileKind kind;
-
-  /// Remote uid; 0 for our own tiles.
-  final int uid;
-
-  bool get isLocal => kind != CallTileKind.remote;
-
-  @override
-  bool operator ==(Object other) =>
-      other is CallTile && other.kind == kind && other.uid == uid;
-
-  @override
-  int get hashCode => Object.hash(kind, uid);
-}
+export '../state/call_tile.dart';
 
 @immutable
 class GridShape {
@@ -51,13 +31,30 @@ abstract final class CallLayoutPlanner {
     const CallTile.localCamera(),
   ];
 
-  /// Who fills the screen in speaker view: pinned, else someone's screen,
-  /// else whoever is talking, else the first other person, else us.
-  static CallTile mainTile(CallState state) {
-    final pinned = state.pinnedUid;
-    if (pinned != null && state.participants.containsKey(pinned)) {
-      return CallTile.remote(pinned);
-    }
+  /// Who fills the screen in speaker view: whoever the user focused (any
+  /// tile, our own camera included), else the automatic choice.
+  static CallTile mainTile(CallState state) =>
+      _validPin(state) ?? _automaticMainTile(state);
+
+  /// Who the OS picture-in-picture window shows. Never our own camera: a
+  /// small window is for watching the others, even if we focused ourselves.
+  static CallTile pipTile(CallState state) {
+    final pinned = _validPin(state);
+    if (pinned != null && !pinned.isLocal) return pinned;
+    return _automaticMainTile(state);
+  }
+
+  /// The pinned tile, if it is still on screen (people can leave).
+  static CallTile? _validPin(CallState state) {
+    final pinned = state.pinnedTile;
+    if (pinned == null) return null;
+    if (pinned.isLocal) return pinned;
+    return state.participants.containsKey(pinned.uid) ? pinned : null;
+  }
+
+  /// Someone's screen, else whoever is talking, else the first other
+  /// person, else us.
+  static CallTile _automaticMainTile(CallState state) {
     for (final uid in state.participants.keys) {
       if (state.isScreenShare(uid)) return CallTile.remote(uid);
     }

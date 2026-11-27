@@ -286,7 +286,7 @@ class _TileLabel extends StatelessWidget {
       CallTileKind.localCamera => state.isHandRaised,
       CallTileKind.remote => participant?.isHandRaised ?? false,
     };
-    final isPinned = !tile.isLocal && state.pinnedUid == tile.uid;
+    final isPinned = state.pinnedTile == tile;
     final textStyle =
         (isCompact
                 ? Theme.of(context).textTheme.labelSmall

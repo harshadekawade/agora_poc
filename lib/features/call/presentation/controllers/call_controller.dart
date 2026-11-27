@@ -317,13 +317,15 @@ class CallController extends Notifier<CallState> {
     _applyStreamQualities();
   }
 
-  void togglePin(int uid) {
-    final next = state.pinnedUid == uid ? null : uid;
+  /// Focus view: shows [tile] big and everyone else as thumbnails. Tapping
+  /// the focused tile again goes back to the automatic choice.
+  void togglePin(CallTile tile) {
+    final next = state.pinnedTile == tile ? null : tile;
     state = state.copyWith(
-      pinnedUid: () => next,
+      pinnedTile: () => next,
       layout: next == null ? null : CallLayout.speaker,
     );
-    _log(next == null ? 'Unpinned' : 'Pinned uid $uid');
+    _log(next == null ? 'Unpinned' : 'Pinned ${_describeTile(next)}');
     _applyStreamQualities();
     unawaited(_configurePip());
   }
@@ -632,7 +634,7 @@ class CallController extends Notifier<CallState> {
   void _restoreLayoutIfSharesEnded() {
     if (!_didAutoSwitchForShare || state.screenShareOwners.isNotEmpty) return;
     _didAutoSwitchForShare = false;
-    if (state.layout == CallLayout.speaker && state.pinnedUid == null) {
+    if (state.layout == CallLayout.speaker && state.pinnedTile == null) {
       state = state.copyWith(layout: CallLayout.grid);
     }
   }
@@ -701,6 +703,11 @@ class CallController extends Notifier<CallState> {
 
   String _nameOf(int uid) => state.participants[uid]?.name ?? 'uid $uid';
 
+  String _describeTile(CallTile tile) => switch (tile.kind) {
+    CallTileKind.localCamera => 'own camera',
+    CallTileKind.remote => 'uid ${tile.uid}',
+  };
+
   void _upsertParticipant(
     int uid,
     Participant Function(Participant current) update,
@@ -718,7 +725,7 @@ class CallController extends Notifier<CallState> {
         for (final entry in state.screenShareOwners.entries)
           if (entry.key != uid && entry.value != uid) entry.key: entry.value,
       },
-      pinnedUid: state.pinnedUid == uid ? () => null : null,
+      pinnedTile: state.pinnedTile == CallTile.remote(uid) ? () => null : null,
       activeSpeakerUid: state.activeSpeakerUid == uid ? () => null : null,
     );
     _streamQuality.remove(uid);
@@ -863,7 +870,7 @@ class CallController extends Notifier<CallState> {
   Future<void> _configurePip() async {
     final session = state.session;
     if (!_isPipSupported || session == null || !state.isLive) return;
-    final main = CallLayoutPlanner.mainTile(state);
+    final main = CallLayoutPlanner.pipTile(state);
     try {
       await _pip.configure(
         channelId: session.channelId,

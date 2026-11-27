@@ -6,14 +6,14 @@ CallState callWith(
   List<int> uids, {
   Map<int, int> screens = const {},
   CallLayout layout = CallLayout.grid,
-  int? pinned,
+  CallTile? pinned,
   int? speaker,
 }) => CallState(
   status: CallStatus.inCall,
   participants: {for (final uid in uids) uid: Participant(uid: uid)},
   screenShareOwners: screens,
   layout: layout,
-  pinnedUid: pinned,
+  pinnedTile: pinned,
   activeSpeakerUid: speaker,
 );
 
@@ -37,7 +37,12 @@ void main() {
       final base = {9: 1};
       expect(
         CallLayoutPlanner.mainTile(
-          callWith([1, 2, 9], screens: base, pinned: 2, speaker: 1),
+          callWith(
+            [1, 2, 9],
+            screens: base,
+            pinned: const CallTile.remote(2),
+            speaker: 1,
+          ),
         ),
         const CallTile.remote(2),
       );
@@ -64,9 +69,31 @@ void main() {
       );
     });
 
+    test('focusing our own camera makes it the main tile', () {
+      expect(
+        CallLayoutPlanner.mainTile(
+          callWith([4], pinned: const CallTile.localCamera(), speaker: 4),
+        ),
+        const CallTile.localCamera(),
+      );
+    });
+
+    test('PiP never shows our own camera, even when it is focused', () {
+      final state = callWith([4], pinned: const CallTile.localCamera());
+      expect(CallLayoutPlanner.pipTile(state), const CallTile.remote(4));
+      expect(
+        CallLayoutPlanner.pipTile(
+          callWith([4, 5], pinned: const CallTile.remote(5)),
+        ),
+        const CallTile.remote(5),
+      );
+    });
+
     test('a pin on someone who left is ignored', () {
       expect(
-        CallLayoutPlanner.mainTile(callWith([4], pinned: 99)),
+        CallLayoutPlanner.mainTile(
+          callWith([4], pinned: const CallTile.remote(99)),
+        ),
         const CallTile.remote(4),
       );
     });
@@ -104,6 +131,19 @@ void main() {
           callWith([1, 2, 3], layout: CallLayout.speaker, speaker: 3),
         ),
         {3},
+      );
+    });
+
+    test('focused own camera: the others are thumbnails, so low quality', () {
+      expect(
+        CallLayoutPlanner.highQualityUids(
+          callWith(
+            [1, 2],
+            layout: CallLayout.speaker,
+            pinned: const CallTile.localCamera(),
+          ),
+        ),
+        isEmpty,
       );
     });
   });

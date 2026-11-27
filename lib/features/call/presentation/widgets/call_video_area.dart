@@ -28,9 +28,8 @@ class CallVideoArea extends ConsumerWidget {
     final controller = ref.read(callControllerProvider.notifier);
     final isWide = MediaQuery.orientationOf(context) == Orientation.landscape;
     final tiles = CallLayoutPlanner.tiles(state);
-    void pin(CallTile tile) {
-      if (!tile.isLocal) controller.togglePin(tile.uid);
-    }
+    // Focus view: tapping any tile, our own camera included, makes it big.
+    void pin(CallTile tile) => controller.togglePin(tile);
 
     if (state.layout == CallLayout.speaker && tiles.length > 1) {
       return _SpeakerView(
@@ -51,6 +50,7 @@ class CallVideoArea extends ConsumerWidget {
         tiles: tiles,
         isWide: isWide,
         bottomInset: overlayBottomInset,
+        onTileTap: pin,
       ),
       _ => _GridView(
         state: state,
@@ -105,13 +105,15 @@ class _AloneView extends StatelessWidget {
 }
 
 /// Other person full screen, us in a small tile bottom-right above the
-/// controls (clear of the top bar and banners).
+/// controls (clear of the top bar and banners). Tapping the small tile
+/// focuses it, which swaps it into the big spot.
 class _OneToOneView extends StatelessWidget {
   const _OneToOneView({
     required this.state,
     required this.tiles,
     required this.isWide,
     required this.bottomInset,
+    required this.onTileTap,
   });
 
   static const _portraitWidthFactor = 0.3;
@@ -124,6 +126,7 @@ class _OneToOneView extends StatelessWidget {
   final List<CallTile> tiles;
   final bool isWide;
   final double bottomInset;
+  final ValueChanged<CallTile> onTileTap;
 
   @override
   Widget build(BuildContext context) {
@@ -150,6 +153,7 @@ class _OneToOneView extends StatelessWidget {
                   tile: local,
                   state: state,
                   isCompact: true,
+                  onTap: () => onTileTap(local),
                 ),
               ),
             ),

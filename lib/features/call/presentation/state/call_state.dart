@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/call_engine.dart';
 import '../../domain/call_session.dart';
+import 'call_tile.dart';
 
 enum CallStatus { idle, joining, inCall, reconnecting, ended, failed }
 
@@ -82,7 +83,7 @@ class CallState {
     this.isPipActive = false,
     this.isMinimized = false,
     this.layout = CallLayout.grid,
-    this.pinnedUid,
+    this.pinnedTile,
     this.activeSpeakerUid,
     this.pendingMuteRequestFromUid,
     this.failure,
@@ -120,7 +121,10 @@ class CallState {
   /// The call is shrunk to the in-app floating window.
   final bool isMinimized;
   final CallLayout layout;
-  final int? pinnedUid;
+
+  /// The tile the user chose to show big (focus view); our own camera
+  /// can be focused too. Null means the automatic choice.
+  final CallTile? pinnedTile;
   final int? activeSpeakerUid;
 
   /// A host asked us to mute; we show a prompt until answered.
@@ -170,7 +174,7 @@ class CallState {
     bool? isPipActive,
     bool? isMinimized,
     CallLayout? layout,
-    ValueGetter<int?>? pinnedUid,
+    ValueGetter<CallTile?>? pinnedTile,
     ValueGetter<int?>? activeSpeakerUid,
     ValueGetter<int?>? pendingMuteRequestFromUid,
     CallFailure? failure,
@@ -196,7 +200,7 @@ class CallState {
       isPipActive: isPipActive ?? this.isPipActive,
       isMinimized: isMinimized ?? this.isMinimized,
       layout: layout ?? this.layout,
-      pinnedUid: pinnedUid != null ? pinnedUid() : this.pinnedUid,
+      pinnedTile: pinnedTile != null ? pinnedTile() : this.pinnedTile,
       activeSpeakerUid: activeSpeakerUid != null
           ? activeSpeakerUid()
           : this.activeSpeakerUid,

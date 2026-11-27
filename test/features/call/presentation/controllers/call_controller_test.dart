@@ -7,6 +7,7 @@ import 'package:agora_poc/features/call/domain/pip_service.dart';
 import 'package:agora_poc/features/call/domain/token_provider.dart';
 import 'package:agora_poc/features/call/presentation/providers/call_providers.dart';
 import 'package:agora_poc/features/call/presentation/state/call_state.dart';
+import 'package:agora_poc/features/call/presentation/state/call_tile.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -449,12 +450,42 @@ void main() {
       await settle();
       final controller = h.container.read(callControllerProvider.notifier);
 
-      controller.togglePin(5);
-      expect(state().pinnedUid, 5);
+      controller.togglePin(const CallTile.remote(5));
+      expect(state().pinnedTile, const CallTile.remote(5));
       expect(state().layout, CallLayout.speaker);
 
-      controller.togglePin(5);
-      expect(state().pinnedUid, isNull);
+      controller.togglePin(const CallTile.remote(5));
+      expect(state().pinnedTile, isNull);
+    });
+
+    test(
+      'own camera can be focused; tapping another tile moves focus',
+      () async {
+        await joinCall();
+        h.engine.emit(const RemoteUserJoined(5));
+        await settle();
+        final controller = h.container.read(callControllerProvider.notifier);
+
+        controller.togglePin(const CallTile.localCamera());
+        expect(state().pinnedTile, const CallTile.localCamera());
+        expect(state().layout, CallLayout.speaker);
+
+        controller.togglePin(const CallTile.remote(5));
+        expect(state().pinnedTile, const CallTile.remote(5));
+      },
+    );
+
+    test('focus is cleared when the focused person leaves', () async {
+      await joinCall();
+      h.engine.emit(const RemoteUserJoined(5));
+      await settle();
+      h.container
+          .read(callControllerProvider.notifier)
+          .togglePin(const CallTile.remote(5));
+
+      h.engine.emit(const RemoteUserLeft(uid: 5, reason: 'quit'));
+      await settle();
+      expect(state().pinnedTile, isNull);
     });
 
     test('app going inactive enters PiP, resuming exits', () async {

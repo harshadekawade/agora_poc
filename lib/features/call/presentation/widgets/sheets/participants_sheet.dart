@@ -7,6 +7,7 @@ import '../../../domain/call_session.dart';
 import '../../providers/call_providers.dart';
 import '../../state/call_labels.dart';
 import '../../state/call_state.dart';
+import '../../state/call_tile.dart';
 import '../../state/participant_names.dart';
 import '../participant_avatar.dart';
 
@@ -125,7 +126,7 @@ class _PersonActions extends ConsumerWidget {
         Navigator.of(context).pop();
         switch (action) {
           case _PersonAction.pin:
-            call.togglePin(uid);
+            call.togglePin(CallTile.remote(uid));
           case _PersonAction.snapshot:
             capture.takeSnapshot(uid);
           case _PersonAction.record:
@@ -142,7 +143,9 @@ class _PersonActions extends ConsumerWidget {
         PopupMenuItem(
           value: _PersonAction.pin,
           child: Text(
-            state.pinnedUid == uid ? PocStrings.unpin : PocStrings.pin,
+            state.pinnedTile == CallTile.remote(uid)
+                ? PocStrings.unpin
+                : PocStrings.pin,
           ),
         ),
         const PopupMenuItem(
