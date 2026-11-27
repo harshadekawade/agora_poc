@@ -161,4 +161,16 @@ abstract final class PocStrings {
   static const qualityBillingNote =
       'Agora bills by the resolution people receive, so higher quality '
       'costs more per minute.';
+
+  // Pose tracking (BlazePose test)
+  static const poseTracking = 'Pose (test)';
+  static const poseUnsupported = 'Android only for now';
+  static const poseLoading = 'Pose: loading model…';
+  static String poseStats({
+    required double perSecond,
+    required int inferenceMs,
+    required bool isBodyFound,
+  }) =>
+      'Pose ${perSecond.toStringAsFixed(1)}/s · $inferenceMs ms'
+      '${isBodyFound ? '' : ' · no body'}';
 }

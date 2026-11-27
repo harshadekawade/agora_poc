@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/config/agora_config.dart';
 import '../../data/agora/agora_call_capture.dart';
+import '../../data/agora/agora_camera_frames.dart';
 import '../../data/agora/agora_call_engine.dart';
 import '../../data/agora/agora_call_messaging.dart';
 import '../../data/agora/agora_engine_host.dart';
@@ -23,6 +24,7 @@ import '../../domain/call_engine.dart';
 import '../../domain/call_keep_alive.dart';
 import '../../domain/call_messenger.dart';
 import '../../domain/call_permissions.dart';
+import '../../domain/camera_frames.dart';
 import '../../domain/pip_service.dart';
 import '../../domain/saved_token_store.dart';
 import '../../domain/token_provider.dart';
@@ -158,6 +160,11 @@ final callMessagingProvider = Provider<CallMessaging>((ref) {
 
 final callCaptureProvider = Provider<CallCapture>(
   (ref) => AgoraCallCapture(ref.watch(agoraEngineHostProvider)),
+);
+
+/// Raw frames of our own camera, for on-device analysis (pose tracking).
+final cameraFrameSourceProvider = Provider<CameraFrameSource>(
+  (ref) => AgoraCameraFrames(ref.watch(agoraEngineHostProvider)),
 );
 
 final preCallTestsProvider = Provider<PreCallTests>(

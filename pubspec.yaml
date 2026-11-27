@@ -41,6 +41,9 @@ dependencies:
   path_provider: ^2.1.6
   crypto: ^3.0.8
   shared_preferences: ^2.5.5
+  # App-owned wrapper over Google's MediaPipe Pose Landmarker (BlazePose).
+  mediapipe_pose:
+    path: packages/mediapipe_pose
 
 dev_dependencies:
   flutter_test:

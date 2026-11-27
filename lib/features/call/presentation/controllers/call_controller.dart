@@ -115,6 +115,8 @@ class CallController extends Notifier<CallState> {
       session: session,
       isMicMuted: !session.startWithMic,
       isCameraOn: session.startWithCamera,
+      // The engine (and so the camera direction) outlives a single call.
+      isFrontCamera: state.isFrontCamera,
     );
     _log(
       'Joining "${session.channelId}" as ${session.displayName} '
@@ -246,8 +248,8 @@ class CallController extends Notifier<CallState> {
   Future<void> switchCamera() => _applyControl(
     label: 'Switched camera',
     action: _engine.switchCamera,
-    next: () => state,
-    describe: (_) => 'ok',
+    next: () => state.copyWith(isFrontCamera: !state.isFrontCamera),
+    describe: (next) => next.isFrontCamera ? 'front' : 'back',
   );
 
   Future<void> toggleHand() async {

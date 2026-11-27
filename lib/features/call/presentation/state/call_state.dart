@@ -72,6 +72,7 @@ class CallState {
     this.screenShareOwners = const {},
     this.isMicMuted = false,
     this.isCameraOn = true,
+    this.isFrontCamera = true,
     this.isSpeakerOn = true,
     this.isSoundOff = false,
     this.isHandRaised = false,
@@ -104,6 +105,9 @@ class CallState {
 
   final bool isMicMuted;
   final bool isCameraOn;
+
+  /// Calls start on the front camera; "Flip camera" toggles this.
+  final bool isFrontCamera;
   final bool isSpeakerOn;
 
   /// Everyone else's sound is muted on this phone.
@@ -163,6 +167,7 @@ class CallState {
     Map<int, int>? screenShareOwners,
     bool? isMicMuted,
     bool? isCameraOn,
+    bool? isFrontCamera,
     bool? isSpeakerOn,
     bool? isSoundOff,
     bool? isHandRaised,
@@ -189,6 +194,7 @@ class CallState {
       screenShareOwners: screenShareOwners ?? this.screenShareOwners,
       isMicMuted: isMicMuted ?? this.isMicMuted,
       isCameraOn: isCameraOn ?? this.isCameraOn,
+      isFrontCamera: isFrontCamera ?? this.isFrontCamera,
       isSpeakerOn: isSpeakerOn ?? this.isSpeakerOn,
       isSoundOff: isSoundOff ?? this.isSoundOff,
       isHandRaised: isHandRaised ?? this.isHandRaised,

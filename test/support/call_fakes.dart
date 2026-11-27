@@ -262,9 +262,13 @@ CallSession testSession({
 );
 
 class CallTestHarness {
-  CallTestHarness({Duration heartbeat = presenceHeartbeat}) {
+  CallTestHarness({
+    Duration heartbeat = presenceHeartbeat,
+    List<Override> extraOverrides = const [],
+  }) {
     container = ProviderContainer.test(
       overrides: [
+        ...extraOverrides,
         agoraConfigProvider.overrideWithValue(testConfig),
         callEngineProvider.overrideWithValue(engine),
         mediaEffectsProvider.overrideWithValue(engine),

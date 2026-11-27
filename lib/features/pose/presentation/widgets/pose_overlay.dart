@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/strings/poc_strings.dart';
+import '../../domain/body_pose.dart';
+import '../controllers/pose_tracking_state.dart';
+import '../providers/pose_providers.dart';
+
+/// Skeleton drawn over our own camera tile, plus live rates on big tiles.
+/// Draws nothing while pose tracking is off.
+class PoseOverlay extends ConsumerWidget {
+  const PoseOverlay({
+    super.key,
+    required this.isMirrored,
+    required this.showStats,
+  });
+
+  /// The local preview of a front camera is mirrored, so the skeleton must
+  /// be too.
+  final bool isMirrored;
+  final bool showStats;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tracking = ref.watch(poseTrackingControllerProvider);
+    if (!tracking.isActive) return const SizedBox.shrink();
+    final pose = tracking.pose;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (pose != null)
+          IgnorePointer(
+            child: CustomPaint(
+              painter: _SkeletonPainter(
+                pose: pose,
+                isMirrored: isMirrored,
+                lineColor: Theme.of(context).colorScheme.primary,
+                jointColor: Theme.of(context).colorScheme.onPrimary,
+              ),
+            ),
+          ),
+        if (showStats)
+          Positioned(top: 8, left: 8, child: _PoseStatsChip(tracking)),
+      ],
+    );
+  }
+}
+
+class _PoseStatsChip extends StatelessWidget {
+  const _PoseStatsChip(this.tracking);
+
+  final PoseTrackingState tracking;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = switch (tracking.status) {
+      PoseTrackingStatus.starting => PocStrings.poseLoading,
+      _ => PocStrings.poseStats(
+        perSecond: tracking.detectionsPerSecond,
+        inferenceMs: tracking.averageInferenceMs.round(),
+        isBodyFound: tracking.pose != null,
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Text(
+          text,
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: scheme.onSurface),
+        ),
+      ),
+    );
+  }
+}
+
+/// Maps the model's 0–1 coordinates onto the tile. The video fills the
+/// tile and is cropped to fit ("cover"), so the same crop is applied here.
+class _SkeletonPainter extends CustomPainter {
+  _SkeletonPainter({
+    required this.pose,
+    required this.isMirrored,
+    required this.lineColor,
+    required this.jointColor,
+  });
+
+  /// Below this the model is guessing (e.g. a joint out of frame).
+  static const _minVisibility = 0.5;
+  static const _lineWidth = 4.0;
+  static const _jointRadius = 4.0;
+
+  final BodyPose pose;
+  final bool isMirrored;
+  final Color lineColor;
+  final Color jointColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final imageWidth = pose.imageWidth.toDouble();
+    final imageHeight = pose.imageHeight.toDouble();
+    if (imageWidth <= 0 || imageHeight <= 0) return;
+    final scale = [
+      size.width / imageWidth,
+      size.height / imageHeight,
+    ].reduce((a, b) => a > b ? a : b);
+    final dx = (size.width - imageWidth * scale) / 2;
+    final dy = (size.height - imageHeight * scale) / 2;
+
+    Offset? toCanvas(BodyLandmark landmark) {
+      final point = pose[landmark];
+      if (point.visibility < _minVisibility) return null;
+      final x = point.x * imageWidth * scale + dx;
+      final y = point.y * imageHeight * scale + dy;
+      return Offset(isMirrored ? size.width - x : x, y);
+    }
+
+    final line = Paint()
+      ..color = lineColor
+      ..strokeWidth = _lineWidth
+      ..strokeCap = StrokeCap.round;
+    final joint = Paint()..color = jointColor;
+    final drawn = <BodyLandmark>{};
+    for (final (from, to) in BodyPose.skeleton) {
+      final a = toCanvas(from);
+      final b = toCanvas(to);
+      if (a == null || b == null) continue;
+      canvas.drawLine(a, b, line);
+      drawn
+        ..add(from)
+        ..add(to);
+    }
+    for (final landmark in drawn) {
+      final at = toCanvas(landmark);
+      if (at != null) canvas.drawCircle(at, _jointRadius, joint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SkeletonPainter old) =>
+      old.pose != pose || old.isMirrored != isMirrored;
+}

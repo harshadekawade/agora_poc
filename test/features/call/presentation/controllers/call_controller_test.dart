@@ -444,6 +444,15 @@ void main() {
       expect(h.engine.calls.indexOf('othersMuted:false'), lessThan(joinIndex));
     });
 
+    test('flipping the camera is tracked, so overlays can mirror', () async {
+      await joinCall();
+      final controller = h.container.read(callControllerProvider.notifier);
+      expect(state().isFrontCamera, isTrue);
+
+      await controller.switchCamera();
+      expect(state().isFrontCamera, isFalse);
+    });
+
     test('pinning switches to speaker view; unpinning clears it', () async {
       await joinCall();
       h.engine.emit(const RemoteUserJoined(5));

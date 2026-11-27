@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/strings/poc_strings.dart';
+import '../../../pose/presentation/widgets/pose_overlay.dart';
 import '../../domain/call_engine.dart';
 import '../controllers/speaking_controller.dart';
 import '../layout/call_layout_planner.dart';
@@ -122,7 +123,13 @@ class _TileVideo extends ConsumerWidget {
     switch (tile.kind) {
       case CallTileKind.localCamera:
         if (!state.isCameraOn) return avatar;
-        return KeyedSubtree(key: videoKey, child: views.localCamera());
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            KeyedSubtree(key: videoKey, child: views.localCamera()),
+            PoseOverlay(isMirrored: state.isFrontCamera, showStats: !isCompact),
+          ],
+        );
       case CallTileKind.remote:
         final participant = state.participants[tile.uid];
         final status = participant?.videoStatus ?? RemoteVideoStatus.connecting;

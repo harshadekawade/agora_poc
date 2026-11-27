@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../../core/strings/poc_strings.dart';
+import '../../../../pose/presentation/providers/pose_providers.dart';
 import '../../layout/call_layout_planner.dart';
 import '../../providers/call_providers.dart';
 import '../../state/call_state.dart';
@@ -29,6 +30,10 @@ class MoreActionsSheet extends ConsumerWidget {
         .isScreenShareSupported;
     final main = CallLayoutPlanner.mainTile(state);
     final session = state.session;
+    final isPoseOn = ref.watch(
+      poseTrackingControllerProvider.select((s) => s.isActive),
+    );
+    final isPoseSupported = ref.watch(poseDetectorProvider).isSupported;
 
     void run(VoidCallback action) {
       Navigator.of(context).pop();
@@ -126,6 +131,16 @@ class MoreActionsSheet extends ConsumerWidget {
         PocStrings.beauty,
         () => run(media.toggleBeauty),
         isActive: settings.isBeautyOn,
+      ),
+      _Action(
+        Icons.accessibility_new,
+        PocStrings.poseTracking,
+        isPoseSupported
+            ? () =>
+                  run(ref.read(poseTrackingControllerProvider.notifier).toggle)
+            : null,
+        isActive: isPoseOn,
+        note: isPoseSupported ? null : PocStrings.poseUnsupported,
       ),
       _Action(
         Icons.headset_mic_outlined,
