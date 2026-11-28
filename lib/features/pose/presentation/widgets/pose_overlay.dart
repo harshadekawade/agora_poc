@@ -6,63 +6,56 @@ import '../../domain/body_pose.dart';
 import '../controllers/pose_tracking_state.dart';
 import '../providers/pose_providers.dart';
 
-/// Skeleton drawn over our own camera tile, plus live rates on big tiles.
-/// Draws nothing while pose tracking is off.
+/// Skeleton drawn over our own camera tile. Draws nothing while pose
+/// tracking is off or no body is in view.
 class PoseOverlay extends ConsumerWidget {
-  const PoseOverlay({
-    super.key,
-    required this.isMirrored,
-    required this.showStats,
-  });
+  const PoseOverlay({super.key, required this.isMirrored});
 
   /// The local preview of a front camera is mirrored, so the skeleton must
   /// be too.
   final bool isMirrored;
-  final bool showStats;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pose = ref.watch(
+      poseTrackingControllerProvider.select((s) => s.isActive ? s.pose : null),
+    );
+    if (pose == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: _SkeletonPainter(
+          pose: pose,
+          isMirrored: isMirrored,
+          lineColor: scheme.primary,
+          jointColor: scheme.onPrimary,
+        ),
+      ),
+    );
+  }
+}
+
+/// Live pose rates for our own big tile. Sits in the tile's label column
+/// (above the name), so the call's top bar never covers it.
+class PoseStatsChip extends ConsumerWidget {
+  const PoseStatsChip({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tracking = ref.watch(poseTrackingControllerProvider);
     if (!tracking.isActive) return const SizedBox.shrink();
-    final pose = tracking.pose;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (pose != null)
-          IgnorePointer(
-            child: CustomPaint(
-              painter: _SkeletonPainter(
-                pose: pose,
-                isMirrored: isMirrored,
-                lineColor: Theme.of(context).colorScheme.primary,
-                jointColor: Theme.of(context).colorScheme.onPrimary,
-              ),
-            ),
-          ),
-        if (showStats)
-          Positioned(top: 8, left: 8, child: _PoseStatsChip(tracking)),
-      ],
-    );
-  }
-}
-
-class _PoseStatsChip extends StatelessWidget {
-  const _PoseStatsChip(this.tracking);
-
-  final PoseTrackingState tracking;
-
-  @override
-  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = switch (tracking.status) {
       PoseTrackingStatus.starting => PocStrings.poseLoading,
       _ => PocStrings.poseStats(
+        processor: tracking.processor?.name.toUpperCase() ?? '',
         perSecond: tracking.detectionsPerSecond,
         inferenceMs: tracking.averageInferenceMs.round(),
         isBodyFound: tracking.pose != null,
       ),
     };
-    return DecoratedBox(
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         color: scheme.surface.withValues(alpha: 0.75),
         borderRadius: BorderRadius.circular(8),

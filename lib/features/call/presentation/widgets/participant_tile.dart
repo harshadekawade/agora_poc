@@ -76,6 +76,7 @@ class ParticipantTile extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (!isCompact && tile.isLocal) const PoseStatsChip(),
                   if (!isCompact) _TileStatsBadge(tile: tile),
                   _TileLabel(tile: tile, state: state, isCompact: isCompact),
                 ],
@@ -127,7 +128,7 @@ class _TileVideo extends ConsumerWidget {
           fit: StackFit.expand,
           children: [
             KeyedSubtree(key: videoKey, child: views.localCamera()),
-            PoseOverlay(isMirrored: state.isFrontCamera, showStats: !isCompact),
+            PoseOverlay(isMirrored: state.isFrontCamera),
           ],
         );
       case CallTileKind.remote:

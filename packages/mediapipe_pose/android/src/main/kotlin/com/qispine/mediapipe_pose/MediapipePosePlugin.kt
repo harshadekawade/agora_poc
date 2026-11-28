@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -65,9 +66,9 @@ class MediapipePosePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val value = work()
                 mainHandler.post { result.success(value) }
             } catch (error: Throwable) {
-                mainHandler.post {
-                    result.error("mediapipe-pose", error.message ?: error.toString(), null)
-                }
+                Log.e(TAG, "MediaPipe pose call failed", error)
+                val detail = describe(error)
+                mainHandler.post { result.error("mediapipe-pose", detail, null) }
             }
         }
     }
@@ -135,8 +136,17 @@ class MediapipePosePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             .apply { rewind() }
     }
 
+    /** The whole cause chain: wrapper errors like ExceptionInInitializerError
+     *  say nothing on their own. */
+    private fun describe(error: Throwable): String =
+        generateSequence(error) { it.cause }
+            .take(MAX_CAUSES)
+            .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+
     private companion object {
         const val CHANNEL = "qispine/mediapipe_pose"
+        const val TAG = "MediapipePose"
+        const val MAX_CAUSES = 5
     }
 }
 

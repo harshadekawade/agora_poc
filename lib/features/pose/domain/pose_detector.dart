@@ -1,6 +1,9 @@
 import '../../call/domain/camera_frames.dart';
 import 'body_pose.dart';
 
+/// Where the model runs.
+enum PoseProcessor { gpu, cpu }
+
 /// Finds a body in camera frames. The model behind it (MediaPipe today) is
 /// a detail of the data layer, so it can be swapped without touching
 /// callers (Strategy pattern).
@@ -16,3 +19,7 @@ abstract interface class PoseDetector {
 
   Future<void> close();
 }
+
+/// Makes a detector for [processor] (Factory), so the caller can fall back
+/// from GPU to CPU on phones whose GPU cannot run the model.
+typedef PoseDetectorFactory = PoseDetector Function(PoseProcessor processor);

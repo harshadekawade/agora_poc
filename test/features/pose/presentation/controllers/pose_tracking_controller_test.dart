@@ -41,10 +41,14 @@ class FakeFrameSource implements CameraFrameSource {
 }
 
 class FakeDetector implements PoseDetector {
-  FakeDetector({this.isSupported = true});
+  FakeDetector({this.isSupported = true, this.failingProcessors = const {}});
 
   @override
   final bool isSupported;
+
+  /// Processors whose open() throws (e.g. a GPU that cannot run the model).
+  final Set<PoseProcessor> failingProcessors;
+  final requested = <PoseProcessor>[];
   int opens = 0;
   int closes = 0;
   int detections = 0;
@@ -54,7 +58,12 @@ class FakeDetector implements PoseDetector {
   BodyPose? nextPose;
 
   @override
-  Future<void> open() async => opens++;
+  Future<void> open() async {
+    if (failingProcessors.contains(requested.last)) {
+      throw StateError('${requested.last.name} unavailable');
+    }
+    opens++;
+  }
 
   @override
   Future<PoseDetection> detect(CameraFrame frame) async {
@@ -91,11 +100,17 @@ void main() {
     h = CallTestHarness(
       extraOverrides: [
         cameraFrameSourceProvider.overrideWithValue(frames),
-        poseDetectorProvider.overrideWithValue(detector),
-        poseMinDetectionIntervalProvider.overrideWithValue(Duration.zero),
+        poseDetectorFactoryProvider.overrideWithValue((processor) {
+          detector.requested.add(processor);
+          return detector;
+        }),
       ],
     );
     h.keepAlive(poseTrackingControllerProvider);
+    // Effectively no rate limit, so tests control timing with their frames.
+    h.container
+        .read(poseSettingsProvider.notifier)
+        .setMaxDetectionsPerSecond(Duration.microsecondsPerSecond);
   }
 
   Future<void> joinCall() async {
@@ -168,6 +183,44 @@ void main() {
 
     expect(state().status, PoseTrackingStatus.off);
     expect(detector.closes, 1);
+  });
+
+  test('GPU first; falls back to CPU when the GPU cannot run it', () async {
+    setUpWith(FakeDetector(failingProcessors: {PoseProcessor.gpu}));
+
+    await toggle();
+
+    // (The first request is only the platform-support check.)
+    expect(detector.requested.skip(1), [PoseProcessor.gpu, PoseProcessor.cpu]);
+    expect(state().status, PoseTrackingStatus.on);
+    expect(state().processor, PoseProcessor.cpu);
+  });
+
+  test('neither processor works: reports failure', () async {
+    setUpWith(
+      FakeDetector(failingProcessors: {PoseProcessor.gpu, PoseProcessor.cpu}),
+    );
+
+    await toggle();
+
+    expect(state().status, PoseTrackingStatus.failed);
+    expect(frames.controller, isNull);
+  });
+
+  test('changing the processor while on restarts with it', () async {
+    setUpWith(FakeDetector());
+    await toggle();
+    expect(state().processor, PoseProcessor.gpu);
+
+    h.container
+        .read(poseSettingsProvider.notifier)
+        .setProcessor(PoseProcessor.cpu);
+    await settle();
+    await settle();
+
+    expect(detector.requested.last, PoseProcessor.cpu);
+    expect(state().status, PoseTrackingStatus.on);
+    expect(state().processor, PoseProcessor.cpu);
   });
 
   test('a pose must have all 33 landmarks', () {

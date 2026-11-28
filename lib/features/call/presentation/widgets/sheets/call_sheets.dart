@@ -33,4 +33,4 @@ Future<void> showEventLogSheet(BuildContext context) =>
     _showSheet(context, const EventLogSheet(), isTall: true);
 
 Future<void> showQualitySheet(BuildContext context) =>
-    _showSheet(context, const QualitySheet());
+    _showSheet(context, const QualitySheet(), isTall: true);

@@ -7,14 +7,15 @@ import '../../../call/presentation/providers/call_providers.dart';
 import '../../../call/presentation/state/call_state.dart';
 import '../../domain/pose_detector.dart';
 import '../providers/pose_providers.dart';
+import 'pose_settings_controller.dart';
 import 'pose_tracking_state.dart';
 
 /// Runs pose detection on our own camera during a call.
 ///
 /// The camera delivers 15–30 frames a second; the model runs on at most one
-/// frame at a time and no more often than [poseMinDetectionIntervalProvider]
-/// allows. Frames that arrive meanwhile are dropped, so a slow phone gets
-/// fewer detections instead of a growing backlog.
+/// frame at a time and no more often than [PoseSettings] allows. Frames that
+/// arrive meanwhile are dropped, so a slow phone gets fewer detections
+/// instead of a growing backlog.
 class PoseTrackingController extends Notifier<PoseTrackingState> {
   static const _reportInterval = Duration(seconds: 1);
 
@@ -23,10 +24,11 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
 
   final _sinceLastDetection = Stopwatch();
   StreamSubscription<CameraFrame>? _frames;
+  Timer? _reportTimer;
 
   /// Held here, not re-read, so release works while the provider disposes.
   PoseDetector? _detector;
-  Timer? _reportTimer;
+  Duration _minInterval = Duration.zero;
   bool _isDetecting = false;
   int _framesThisReport = 0;
   int _detectionsThisReport = 0;
@@ -39,6 +41,12 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     ref.listen<CallState>(callControllerProvider, (previous, next) {
       if (previous?.isLive == true && !next.isLive) unawaited(stop());
     });
+    // New settings apply straight away: restart with them.
+    ref.listen<PoseSettings>(poseSettingsProvider, (previous, next) {
+      if (previous != next && state.status == PoseTrackingStatus.on) {
+        unawaited(_restart());
+      }
+    });
     ref.onDispose(_release);
     return const PoseTrackingState();
   }
@@ -47,41 +55,36 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
 
   Future<void> start() async {
     if (state.isActive) return;
-    final detector = ref.read(poseDetectorProvider);
-    if (!detector.isSupported) {
+    if (!ref.read(isPoseSupportedProvider)) {
       state = const PoseTrackingState(status: PoseTrackingStatus.unsupported);
       _log('Pose: not supported on this platform yet');
       return;
     }
     state = const PoseTrackingState(status: PoseTrackingStatus.starting);
-    _detector = detector;
+    final settings = ref.read(poseSettingsProvider);
     final openWatch = Stopwatch()..start();
-    try {
-      await detector.open();
-    } catch (error) {
-      _detector = null;
-      if (!ref.mounted) return;
-      state = PoseTrackingState(
-        status: PoseTrackingStatus.failed,
-        failureDetail: '$error',
-      );
-      _log('Pose: model failed to load: $error');
-      return;
-    }
+    final opened = await _openWithFallback(settings.processor);
+    if (opened == null) return;
+    final (detector, processor) = opened;
     // Turned off (or disposed) while the model was loading.
     if (!ref.mounted || state.status != PoseTrackingStatus.starting) {
-      if (identical(_detector, detector)) _detector = null;
       await detector.close();
       return;
     }
-    _log('Pose: model loaded in ${openWatch.elapsedMilliseconds} ms');
+    _detector = detector;
+    _minInterval = settings.minDetectionInterval;
+    _log(
+      'Pose: model loaded on ${processor.name.toUpperCase()} in '
+      '${openWatch.elapsedMilliseconds} ms, '
+      'max ${settings.maxDetectionsPerSecond}/s',
+    );
     _resetCounters();
     _sinceLastDetection
       ..reset()
       ..start();
     _frames = ref.read(cameraFrameSourceProvider).frames().listen(_onFrame);
     _reportTimer = Timer.periodic(_reportInterval, (_) => _report());
-    state = state.copyWith(status: PoseTrackingStatus.on);
+    state = state.copyWith(status: PoseTrackingStatus.on, processor: processor);
   }
 
   Future<void> stop() async {
@@ -92,10 +95,45 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     _log('Pose: off');
   }
 
+  /// Tries [preferred]; if the GPU cannot run the model on this phone, falls
+  /// back to the CPU. Returns null (and sets a failed state) if neither works.
+  Future<(PoseDetector, PoseProcessor)?> _openWithFallback(
+    PoseProcessor preferred,
+  ) async {
+    final factory = ref.read(poseDetectorFactoryProvider);
+    final order = [
+      preferred,
+      if (preferred != PoseProcessor.cpu) PoseProcessor.cpu,
+    ];
+    Object? lastError;
+    for (final processor in order) {
+      final detector = factory(processor);
+      try {
+        await detector.open();
+        return (detector, processor);
+      } catch (error) {
+        lastError = error;
+        if (!ref.mounted) return null;
+        _log('Pose: ${processor.name.toUpperCase()} failed: $error');
+      }
+    }
+    if (ref.mounted) {
+      state = PoseTrackingState(
+        status: PoseTrackingStatus.failed,
+        failureDetail: '$lastError',
+      );
+    }
+    return null;
+  }
+
+  Future<void> _restart() async {
+    await stop();
+    if (ref.mounted) await start();
+  }
+
   void _onFrame(CameraFrame frame) {
     _framesThisReport++;
-    final minInterval = ref.read(poseMinDetectionIntervalProvider);
-    if (_isDetecting || _sinceLastDetection.elapsed < minInterval) return;
+    if (_isDetecting || _sinceLastDetection.elapsed < _minInterval) return;
     _isDetecting = true;
     _sinceLastDetection
       ..reset()

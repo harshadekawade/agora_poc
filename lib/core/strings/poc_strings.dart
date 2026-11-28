@@ -166,11 +166,16 @@ abstract final class PocStrings {
   static const poseTracking = 'Pose (test)';
   static const poseUnsupported = 'Android only for now';
   static const poseLoading = 'Pose: loading model…';
+  static const poseSettings = 'Pose (test)';
+  static const poseOnGpu = 'GPU';
+  static const poseOnCpu = 'CPU';
+  static String posePerSecond(int rate) => '$rate/s';
   static String poseStats({
+    required String processor,
     required double perSecond,
     required int inferenceMs,
     required bool isBodyFound,
   }) =>
-      'Pose ${perSecond.toStringAsFixed(1)}/s · $inferenceMs ms'
+      'Pose $processor ${perSecond.toStringAsFixed(1)}/s · $inferenceMs ms'
       '${isBodyFound ? '' : ' · no body'}';
 }

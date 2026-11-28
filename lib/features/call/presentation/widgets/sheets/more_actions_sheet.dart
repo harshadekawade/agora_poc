@@ -33,7 +33,7 @@ class MoreActionsSheet extends ConsumerWidget {
     final isPoseOn = ref.watch(
       poseTrackingControllerProvider.select((s) => s.isActive),
     );
-    final isPoseSupported = ref.watch(poseDetectorProvider).isSupported;
+    final isPoseSupported = ref.watch(isPoseSupportedProvider);
 
     void run(VoidCallback action) {
       Navigator.of(context).pop();
