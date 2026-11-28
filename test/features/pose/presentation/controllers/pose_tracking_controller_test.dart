@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:agora_poc/features/call/domain/call_engine.dart';
+import 'package:agora_poc/features/call/domain/call_message.dart';
 import 'package:agora_poc/features/call/domain/camera_frames.dart';
 import 'package:agora_poc/features/call/presentation/providers/call_providers.dart';
 import 'package:agora_poc/features/pose/domain/body_pose.dart';
@@ -221,6 +222,47 @@ void main() {
     expect(detector.requested.last, PoseProcessor.cpu);
     expect(state().status, PoseTrackingStatus.on);
     expect(state().processor, PoseProcessor.cpu);
+  });
+
+  test('in a call: our pose is sent to the others, throttled', () async {
+    setUpWith(FakeDetector()..nextPose = standingPose());
+    await joinCall();
+    await toggle();
+
+    // Two detections well inside one send interval (200 ms).
+    for (var i = 0; i < 2; i++) {
+      frames.emit();
+      await settle();
+      await settle();
+    }
+
+    final sent = h.messaging.sent.whereType<PoseMessage>().toList();
+    expect(sent, hasLength(1));
+    expect(sent.single.values, hasLength(33 * 3));
+  });
+
+  test('turning pose off tells the others to hide our skeleton', () async {
+    setUpWith(FakeDetector()..nextPose = standingPose());
+    await joinCall();
+    await toggle();
+    frames.emit();
+    await settle();
+    await settle();
+
+    await toggle();
+
+    final last = h.messaging.sent.whereType<PoseMessage>().last;
+    expect(last.values, isNull);
+  });
+
+  test('not in a call: nothing is sent', () async {
+    setUpWith(FakeDetector()..nextPose = standingPose());
+    await toggle();
+    frames.emit();
+    await settle();
+    await settle();
+
+    expect(h.messaging.sent.whereType<PoseMessage>(), isEmpty);
   });
 
   test('a pose must have all 33 landmarks', () {

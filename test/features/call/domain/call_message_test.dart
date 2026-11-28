@@ -73,4 +73,71 @@ void main() {
     );
     expect(CallMessageCodec.decode(raw([1, 2, 3])), isNull);
   });
+
+  group('pose message', () {
+    const valueCount =
+        PoseMessage.landmarkCount * PoseMessage.valuesPerLandmark;
+
+    test('round-trips, and a cleared pose carries no values', () {
+      final values = [for (var i = 0; i < valueCount; i++) i];
+      final decoded =
+          roundTrip(
+                PoseMessage(imageWidth: 180, imageHeight: 320, values: values),
+              )!
+              as PoseMessage;
+      expect(decoded.imageWidth, 180);
+      expect(decoded.imageHeight, 320);
+      expect(decoded.values, values);
+
+      final cleared =
+          roundTrip(
+                const PoseMessage(imageWidth: 1, imageHeight: 1, values: null),
+              )!
+              as PoseMessage;
+      expect(cleared.values, isNull);
+    });
+
+    test('worst case still fits one data-stream message', () {
+      const widest = -PoseMessage.coordinateMargin;
+      final bytes = CallMessageCodec.encode(
+        PoseMessage(
+          imageWidth: 99999,
+          imageHeight: 99999,
+          values: List.filled(valueCount, widest),
+        ),
+      );
+      expect(bytes.length, lessThanOrEqualTo(CallMessageCodec.maxBytes));
+    });
+
+    test('wrong length, non-numbers or bad sizes decode to null', () {
+      expect(
+        CallMessageCodec.decode(
+          raw({
+            'v': 1,
+            't': 'b',
+            'w': 1,
+            'g': 1,
+            'b': [1, 2],
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        CallMessageCodec.decode(
+          raw({
+            'v': 1,
+            't': 'b',
+            'w': 1,
+            'g': 1,
+            'b': List.filled(valueCount, 'x'),
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        CallMessageCodec.decode(raw({'v': 1, 't': 'b', 'w': 0, 'g': 1})),
+        isNull,
+      );
+    });
+  });
 }

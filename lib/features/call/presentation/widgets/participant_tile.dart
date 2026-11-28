@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/strings/poc_strings.dart';
 import '../../../pose/presentation/widgets/pose_overlay.dart';
+import '../../../pose/presentation/widgets/remote_pose_overlay.dart';
 import '../../domain/call_engine.dart';
 import '../controllers/speaking_controller.dart';
 import '../layout/call_layout_planner.dart';
@@ -149,6 +150,7 @@ class _TileVideo extends ConsumerWidget {
               InteractiveViewer(maxScale: _maxZoom, child: video)
             else
               video,
+            if (!isScreen) RemotePoseOverlay(uid: tile.uid),
             if (status == RemoteVideoStatus.connecting)
               _ConnectingOverlay(avatar: avatar, isCompact: isCompact),
             if (participant?.isFrozenNoticeVisible ?? false)

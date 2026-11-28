@@ -692,6 +692,9 @@ class CallController extends Notifier<CallState> {
       case ChatMessageSent():
         // Chat is handled by ChatController.
         break;
+      case PoseMessage():
+        // Drawn by the pose feature (RemotePoseController).
+        break;
     }
   }
 

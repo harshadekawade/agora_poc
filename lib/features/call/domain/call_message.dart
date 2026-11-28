@@ -52,6 +52,37 @@ final class RemoveRequestMessage extends CallMessage {
   final int targetUid;
 }
 
+/// Body landmarks the sender's phone found on its own camera (pose
+/// tracking), so others can draw the skeleton over that person's video.
+///
+/// Plain numbers on purpose: the call layer knows nothing about poses.
+/// Per landmark: x and y as thousandths of the upright image (a little
+/// outside 0–[coordinateScale] when a joint is just out of frame), then
+/// visibility as hundredths.
+final class PoseMessage extends CallMessage {
+  const PoseMessage({
+    required this.imageWidth,
+    required this.imageHeight,
+    required this.values,
+  });
+
+  static const landmarkCount = 33;
+  static const valuesPerLandmark = 3;
+  static const coordinateScale = 1000;
+  static const visibilityScale = 100;
+
+  /// Joints a little outside the frame are still sent (the model estimates
+  /// them); anything further out is clamped to this margin.
+  static const coordinateMargin = coordinateScale ~/ 2;
+
+  final int imageWidth;
+  final int imageHeight;
+
+  /// [landmarkCount] × (x, y, visibility), or null when there is no body to
+  /// show (none in view, or tracking turned off).
+  final List<int>? values;
+}
+
 /// JSON wire format, versioned so old and new POC builds can coexist.
 abstract final class CallMessageCodec {
   static const _version = 1;
@@ -87,6 +118,12 @@ abstract final class CallMessageCodec {
         HandRaisedMessage(:final isRaised) => {'t': 'h', 'h': isRaised},
         MuteRequestMessage(:final targetUid) => {'t': 'm', 'u': targetUid},
         RemoveRequestMessage(:final targetUid) => {'t': 'r', 'u': targetUid},
+        PoseMessage(:final imageWidth, :final imageHeight, :final values) => {
+          't': 'b',
+          'w': imageWidth,
+          'g': imageHeight,
+          'b': ?values,
+        },
       },
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(json)));
@@ -124,8 +161,29 @@ abstract final class CallMessageCodec {
         final int uid => RemoveRequestMessage(targetUid: uid),
         _ => null,
       },
+      'b' => _decodePose(json),
       _ => null,
     };
+  }
+
+  static PoseMessage? _decodePose(Map<String, Object?> json) {
+    final width = json['w'];
+    final height = json['g'];
+    final values = json['b'];
+    if (width is! int || height is! int || width <= 0 || height <= 0) {
+      return null;
+    }
+    if (values == null) {
+      return PoseMessage(imageWidth: width, imageHeight: height, values: null);
+    }
+    const expected = PoseMessage.landmarkCount * PoseMessage.valuesPerLandmark;
+    if (values is! List || values.length != expected) return null;
+    if (values.any((value) => value is! int)) return null;
+    return PoseMessage(
+      imageWidth: width,
+      imageHeight: height,
+      values: List<int>.unmodifiable(values.cast<int>()),
+    );
   }
 
   static PresenceMessage? _decodePresence(Map<String, Object?> json) {

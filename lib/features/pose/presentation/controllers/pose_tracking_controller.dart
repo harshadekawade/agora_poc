@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../call/domain/call_message.dart';
 import '../../../call/domain/camera_frames.dart';
 import '../../../call/presentation/providers/call_providers.dart';
 import '../../../call/presentation/state/call_state.dart';
+import '../../domain/body_pose.dart';
 import '../../domain/pose_detector.dart';
+import '../../domain/pose_message_mapper.dart';
 import '../providers/pose_providers.dart';
 import 'pose_settings_controller.dart';
 import 'pose_tracking_state.dart';
@@ -16,6 +19,10 @@ import 'pose_tracking_state.dart';
 /// frame at a time and no more often than [PoseSettings] allows. Frames that
 /// arrive meanwhile are dropped, so a slow phone gets fewer detections
 /// instead of a growing backlog.
+///
+/// While in a call, the pose is also sent to the others (a few hundred
+/// bytes, at most every [poseSendIntervalProvider]) so they can draw our
+/// skeleton over our video.
 class PoseTrackingController extends Notifier<PoseTrackingState> {
   static const _reportInterval = Duration(seconds: 1);
 
@@ -23,6 +30,11 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
   static const _logEveryReports = 5;
 
   final _sinceLastDetection = Stopwatch();
+  final _sinceLastSend = Stopwatch();
+
+  /// We sent a body that the others are still drawing.
+  bool _isBodyShared = false;
+  bool _hasLoggedSendError = false;
   StreamSubscription<CameraFrame>? _frames;
   Timer? _reportTimer;
 
@@ -91,6 +103,7 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     if (!state.isActive) return;
     // Mark as off first, so an in-flight start() or detection backs out.
     state = const PoseTrackingState();
+    _shareCleared();
     await _release();
     _log('Pose: off');
   }
@@ -153,6 +166,7 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
       _detectionsThisReport++;
       _inferenceMsThisReport += detection.inferenceMs;
       state = state.copyWith(pose: () => detection.pose);
+      _share(detection.pose);
     } catch (error) {
       // Logged once per session: a bad frame repeats every 100 ms.
       if (!_hasLoggedDetectError && ref.mounted) {
@@ -162,6 +176,43 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     } finally {
       _isDetecting = false;
     }
+  }
+
+  /// Sends [pose] to the others, throttled; a lost body is sent at once so
+  /// their skeleton disappears with it.
+  void _share(BodyPose? pose) {
+    if (pose == null) {
+      _shareCleared();
+      return;
+    }
+    final interval = ref.read(poseSendIntervalProvider);
+    if (_sinceLastSend.isRunning && _sinceLastSend.elapsed < interval) return;
+    _sinceLastSend
+      ..reset()
+      ..start();
+    _isBodyShared = true;
+    _send(PoseMessageMapper.toMessage(pose));
+  }
+
+  void _shareCleared() {
+    if (!_isBodyShared) return;
+    _isBodyShared = false;
+    _sinceLastSend
+      ..stop()
+      ..reset();
+    _send(PoseMessageMapper.cleared);
+  }
+
+  void _send(CallMessage message) {
+    if (!ref.read(callControllerProvider).isLive) return;
+    unawaited(
+      ref.read(callMessengerProvider).send(message).catchError((Object error) {
+        // Logged once per session: it would repeat 5 times a second.
+        if (_hasLoggedSendError || !ref.mounted) return;
+        _hasLoggedSendError = true;
+        _log('Pose: sending to others failed: $error');
+      }),
+    );
   }
 
   void _report() {
@@ -194,6 +245,7 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     _inferenceMsThisReport = 0;
     _reportsSinceLog = 0;
     _hasLoggedDetectError = false;
+    _hasLoggedSendError = false;
   }
 
   Future<void> _release() async {
