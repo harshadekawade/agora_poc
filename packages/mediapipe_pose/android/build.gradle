@@ -51,5 +51,12 @@ android {
         // Google's official MediaPipe Tasks (vision). Pinned, not
         // "latest.release", so builds are repeatable.
         implementation("com.google.mediapipe:tasks-vision:1.2.3")
+
+        // JVM unit tests (frame conversion); not shipped in the app.
+        testImplementation("junit:junit:4.13.2")
+    }
+
+    sourceSets {
+        test.java.srcDirs += "src/test/kotlin"
     }
 }

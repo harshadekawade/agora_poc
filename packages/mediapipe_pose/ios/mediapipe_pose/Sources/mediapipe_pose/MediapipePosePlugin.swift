@@ -251,7 +251,19 @@ private final class PoseSession {
             throw PoseError("No pixel buffer memory")
         }
         let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-        let rotation = frame.rotation
+
+        // Like Android's I420Converter: read the source row by row and move
+        // the destination by fixed steps for the rotation (in bytes here,
+        // since rows may be padded). Source (sx, sy) lands at
+        // start + sx·stepX + sy·stepY.
+        let pixel = 4
+        let (start, stepX, stepY): (Int, Int, Int)
+        switch frame.rotation {
+        case 90: (start, stepX, stepY) = ((sourceHeight - 1) * pixel, bytesPerRow, -pixel)
+        case 180: (start, stepX, stepY) = ((sourceHeight - 1) * bytesPerRow + (sourceWidth - 1) * pixel, -pixel, -bytesPerRow)
+        case 270: (start, stepX, stepY) = ((sourceWidth - 1) * bytesPerRow, -bytesPerRow, pixel)
+        default: (start, stepX, stepY) = (0, pixel, bytesPerRow)
+        }
 
         frame.y.withUnsafeBytes { (yBytes: UnsafeRawBufferPointer) in
             frame.u.withUnsafeBytes { (uBytes: UnsafeRawBufferPointer) in
@@ -259,23 +271,21 @@ private final class PoseSession {
                     let y = yBytes.bindMemory(to: UInt8.self)
                     let u = uBytes.bindMemory(to: UInt8.self)
                     let v = vBytes.bindMemory(to: UInt8.self)
-                    for outY in 0..<outHeight {
-                        let row = base + outY * bytesPerRow
-                        for outX in 0..<outWidth {
-                            // The half-size source pixel that lands at
-                            // (outX, outY) after turning clockwise.
-                            let sourceX: Int
-                            let sourceY: Int
-                            switch rotation {
-                            case 90: (sourceX, sourceY) = (outY, sourceHeight - 1 - outX)
-                            case 180: (sourceX, sourceY) = (sourceWidth - 1 - outX, sourceHeight - 1 - outY)
-                            case 270: (sourceX, sourceY) = (sourceWidth - 1 - outY, outX)
-                            default: (sourceX, sourceY) = (outX, outY)
-                            }
-                            let luma = Int(y[(sourceY * 2) * frame.yStride + sourceX * 2])
-                            let cb = Int(u[sourceY * frame.uStride + sourceX])
-                            let cr = Int(v[sourceY * frame.vStride + sourceX])
-                            writeBGRA(row + outX * 4, luma: luma, cb: cb, cr: cr)
+                    for sourceY in 0..<sourceHeight {
+                        let yRow = sourceY * 2 * frame.yStride
+                        let uRow = sourceY * frame.uStride
+                        let vRow = sourceY * frame.vStride
+                        var offset = start + sourceY * stepY
+                        for sourceX in 0..<sourceWidth {
+                            let c = Self.lumaTerm[Int(y[yRow + sourceX * 2])]
+                            let cb = Int(u[uRow + sourceX])
+                            let cr = Int(v[vRow + sourceX])
+                            let out = base + offset
+                            out[0] = clampToByte((c + Self.blueFromCb[cb]) >> 8)
+                            out[1] = clampToByte((c + Self.greenFromCb[cb] + Self.greenFromCr[cr]) >> 8)
+                            out[2] = clampToByte((c + Self.redFromCr[cr]) >> 8)
+                            out[3] = 255
+                            offset += stepX
                         }
                     }
                 }
@@ -284,16 +294,13 @@ private final class PoseSession {
         return buffer
     }
 
-    /// BT.601 limited-range YUV → BGRA, integer maths (same as Android).
-    private func writeBGRA(_ pixel: UnsafeMutablePointer<UInt8>, luma: Int, cb: Int, cr: Int) {
-        let c = 298 * (luma - 16)
-        let d = cb - 128
-        let e = cr - 128
-        pixel[0] = clampToByte((c + 516 * d + 128) >> 8)
-        pixel[1] = clampToByte((c - 100 * d - 208 * e + 128) >> 8)
-        pixel[2] = clampToByte((c + 409 * e + 128) >> 8)
-        pixel[3] = 255
-    }
+    // BT.601 limited range, same integer maths as Android: 298·(Y−16) with
+    // the rounding (+128) folded in, and the chroma terms of each channel.
+    private static let lumaTerm = (0..<256).map { 298 * ($0 - 16) + 128 }
+    private static let redFromCr = (0..<256).map { 409 * ($0 - 128) }
+    private static let greenFromCb = (0..<256).map { -100 * ($0 - 128) }
+    private static let greenFromCr = (0..<256).map { -208 * ($0 - 128) }
+    private static let blueFromCb = (0..<256).map { 516 * ($0 - 128) }
 
     private func clampToByte(_ value: Int) -> UInt8 {
         UInt8(min(max(value, 0), 255))

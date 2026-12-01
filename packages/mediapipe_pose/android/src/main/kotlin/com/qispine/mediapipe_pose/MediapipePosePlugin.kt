@@ -192,18 +192,6 @@ class MediapipePosePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 }
 
-private class I420Frame(
-    val width: Int,
-    val height: Int,
-    val y: ByteArray,
-    val u: ByteArray,
-    val v: ByteArray,
-    val yStride: Int,
-    val uStride: Int,
-    val vStride: Int,
-    val rotation: Int,
-)
-
 /** Landmarks of a detection result as 33 × (x, y, z, visibility), or null. */
 private fun flatten(result: com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult): FloatArray? {
     val points = result.landmarks().firstOrNull() ?: return null
@@ -322,41 +310,14 @@ private class PoseSession(private val landmarker: PoseLandmarker) {
     }
 
     /**
-     * I420 → upright ARGB at half size. The model's input is 256×256, so
-     * full resolution would only cost time; halving also lines each output
-     * pixel up with exactly one chroma sample.
-     *
-     * The rotation is chosen once per frame, not per pixel, and the pixel
+     * The frame upright at half size (see [I420Converter]). The pixel
      * buffer and bitmap are reused while the frame size stays the same.
      */
     private fun toUprightBitmap(frame: I420Frame): Bitmap {
-        val srcW = frame.width / 2
-        val srcH = frame.height / 2
-        val isSideways = frame.rotation == 90 || frame.rotation == 270
-        val outW = if (isSideways) srcH else srcW
-        val outH = if (isSideways) srcW else srcH
+        val outW = I420Converter.outputWidth(frame)
+        val outH = I420Converter.outputHeight(frame)
         if (pixels.size != outW * outH) pixels = IntArray(outW * outH)
-
-        // (sx, sy): the half-size source pixel that lands at (ox, oy) after
-        // rotating clockwise by frame.rotation.
-        when (frame.rotation) {
-            90 -> for (oy in 0 until outH) {
-                val row = oy * outW
-                for (ox in 0 until outW) pixels[row + ox] = argbAt(frame, oy, srcH - 1 - ox)
-            }
-            180 -> for (oy in 0 until outH) {
-                val row = oy * outW
-                for (ox in 0 until outW) pixels[row + ox] = argbAt(frame, srcW - 1 - ox, srcH - 1 - oy)
-            }
-            270 -> for (oy in 0 until outH) {
-                val row = oy * outW
-                for (ox in 0 until outW) pixels[row + ox] = argbAt(frame, srcW - 1 - oy, ox)
-            }
-            else -> for (oy in 0 until outH) {
-                val row = oy * outW
-                for (ox in 0 until outW) pixels[row + ox] = argbAt(frame, ox, oy)
-            }
-        }
+        I420Converter.convert(frame, pixels)
         val reusable = bitmap?.takeIf { it.width == outW && it.height == outH }
             ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also {
                 bitmap?.recycle()
@@ -364,24 +325,5 @@ private class PoseSession(private val landmarker: PoseLandmarker) {
             }
         reusable.setPixels(pixels, 0, outW, 0, 0, outW, outH)
         return reusable
-    }
-
-    /** Colour of half-size source pixel (sx, sy). */
-    private fun argbAt(frame: I420Frame, sx: Int, sy: Int): Int {
-        val luma = frame.y[(sy * 2) * frame.yStride + sx * 2].toInt() and 0xFF
-        val cb = frame.u[sy * frame.uStride + sx].toInt() and 0xFF
-        val cr = frame.v[sy * frame.vStride + sx].toInt() and 0xFF
-        return yuvToArgb(luma, cb, cr)
-    }
-
-    /** BT.601 limited-range YUV → ARGB, integer maths. */
-    private fun yuvToArgb(luma: Int, cb: Int, cr: Int): Int {
-        val c = 298 * (luma - 16)
-        val d = cb - 128
-        val e = cr - 128
-        val r = ((c + 409 * e + 128) shr 8).coerceIn(0, 255)
-        val g = ((c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
-        val b = ((c + 516 * d + 128) shr 8).coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 }
