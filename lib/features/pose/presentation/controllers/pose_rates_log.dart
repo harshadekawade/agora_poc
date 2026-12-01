@@ -11,7 +11,12 @@ String poseRatesLogLine(PoseLoopReport report, {required Duration window}) {
   return '${perSecond.toStringAsFixed(1)}/s, '
       'frame→points ${report.averageLatencyMs.round()} ms '
       '(convert ${report.averageConvertMs.round()}, '
-      'model ${modelMs.round()}), '
+      'model ${modelMs.round()}, '
+      'hand-off ${report.averageHandOffMs.round()}), '
+      'cycle ${report.averageCycleMs.round()} ms '
+      '(waiting for a frame ${report.averageFrameWaitMs.round()}, '
+      'held back ${report.averageHeldBackMs.round()}), '
+      'frames ${report.frameWidth}×${report.frameHeight}, '
       'body lost ${_percent(report.bodyMissingShare)}, '
       'hands lost ${_percent(report.handsMissingShare)}';
 }

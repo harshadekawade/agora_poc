@@ -331,7 +331,9 @@ class PoseLabController extends Notifier<PoseLabState> {
     );
     _log(
       'Pose lab: ${clip.title}: '
-      '${poseRatesLogLine(detections, window: playedFor)}',
+      '${poseRatesLogLine(detections, window: playedFor)}, '
+      // The most detections the clip can give.
+      'clip ${reference.framesPerSecond.toStringAsFixed(1)} fps',
     );
     for (final drawing in result.drawings) {
       _logScore(drawing.label, drawing.score);

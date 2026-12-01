@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -17,6 +18,13 @@ class PoseLoopReport {
     this.totalLatencyMs = 0,
     this.bodyMissing = 0,
     this.handsMissing = 0,
+    this.totalFrameWaitMs = 0,
+    this.frameWaits = 0,
+    this.totalHeldBackMs = 0,
+    this.totalCycleMs = 0,
+    this.cycles = 0,
+    this.frameWidth = 0,
+    this.frameHeight = 0,
   });
 
   final int detections;
@@ -36,9 +44,33 @@ class PoseLoopReport {
   /// out of frame): the first thing fast movement loses.
   final int handsMissing;
 
+  /// From asking for the next frame to it arriving: the source's frame
+  /// interval plus restarting the source after a pause.
+  final int totalFrameWaitMs;
+  final int frameWaits;
+
+  /// Waited on purpose so detections stay under the chosen rate.
+  final int totalHeldBackMs;
+
+  /// From one detection's frame to the next one's: what sets the rate.
+  final int totalCycleMs;
+  final int cycles;
+
+  /// Size of the last frame read (0 × 0 before any).
+  final int frameWidth;
+  final int frameHeight;
+
   double get averageInferenceMs => _average(totalInferenceMs, detections);
   double get averageConvertMs => _average(totalConvertMs, detections);
   double get averageLatencyMs => _average(totalLatencyMs, detections);
+  double get averageFrameWaitMs => _average(totalFrameWaitMs, frameWaits);
+  double get averageHeldBackMs => _average(totalHeldBackMs, detections);
+  double get averageCycleMs => _average(totalCycleMs, cycles);
+
+  /// Passing the frame to the model and the points back (the part of
+  /// [averageLatencyMs] not spent on the device's conversion and model).
+  double get averageHandOffMs =>
+      math.max(0, averageLatencyMs - averageInferenceMs);
 
   /// 0–1 of all detections.
   double get bodyMissingShare => _average(bodyMissing, detections);
@@ -54,6 +86,13 @@ class PoseLoopReport {
     totalLatencyMs: totalLatencyMs + other.totalLatencyMs,
     bodyMissing: bodyMissing + other.bodyMissing,
     handsMissing: handsMissing + other.handsMissing,
+    totalFrameWaitMs: totalFrameWaitMs + other.totalFrameWaitMs,
+    frameWaits: frameWaits + other.frameWaits,
+    totalHeldBackMs: totalHeldBackMs + other.totalHeldBackMs,
+    totalCycleMs: totalCycleMs + other.totalCycleMs,
+    cycles: cycles + other.cycles,
+    frameWidth: other.frameWidth > 0 ? other.frameWidth : frameWidth,
+    frameHeight: other.frameHeight > 0 ? other.frameHeight : frameHeight,
   );
 
   static double _average(int total, int count) =>
@@ -99,6 +138,10 @@ class PoseDetectionLoop {
   Timer? _resumeTimer;
   bool _isCancelled = false;
   Duration _lastStart = Duration.zero;
+
+  /// When the next frame was asked for; null while one is being read.
+  Duration? _resumedAt;
+  Duration? _previousStart;
   PoseLoopReport _report = const PoseLoopReport();
 
   /// Counts since the last call, then starts counting again.
@@ -120,8 +163,30 @@ class PoseDetectionLoop {
     // A frame can slip in while the source handles the pause.
     if (_frames.isPaused || _isCancelled) return;
     _frames.pause();
-    _lastStart = _clock();
+    final now = _clock();
+    _timeCycle(frame, now);
+    _lastStart = now;
     unawaited(_detect(frame, _lastStart));
+  }
+
+  /// How long the frame took to come, and the time since the last one.
+  void _timeCycle(CameraFrame frame, Duration now) {
+    final resumedAt = _resumedAt;
+    final previousStart = _previousStart;
+    _resumedAt = null;
+    _previousStart = now;
+    _report += PoseLoopReport(
+      totalFrameWaitMs: resumedAt == null
+          ? 0
+          : (now - resumedAt).inMilliseconds,
+      frameWaits: resumedAt == null ? 0 : 1,
+      totalCycleMs: previousStart == null
+          ? 0
+          : (now - previousStart).inMilliseconds,
+      cycles: previousStart == null ? 0 : 1,
+      frameWidth: frame.width,
+      frameHeight: frame.height,
+    );
   }
 
   Future<void> _detect(CameraFrame frame, Duration frameAt) async {
@@ -155,11 +220,18 @@ class PoseDetectionLoop {
     if (_isCancelled) return;
     final wait = _minInterval - (_clock() - _lastStart);
     if (wait <= Duration.zero) {
-      _frames.resume();
+      _askForNextFrame();
       return;
     }
+    _report += PoseLoopReport(totalHeldBackMs: wait.inMilliseconds);
     _resumeTimer = Timer(wait, () {
-      if (!_isCancelled) _frames.resume();
+      if (!_isCancelled) _askForNextFrame();
     });
+  }
+
+  void _askForNextFrame() {
+    // Before resuming: a frame may arrive while the source restarts.
+    _resumedAt = _clock();
+    _frames.resume();
   }
 }

@@ -35,6 +35,17 @@ class ReferenceTrack {
     return (width: 0, height: 0);
   }
 
+  /// Frames per second of the clip (0 with fewer than two frames).
+  double get framesPerSecond {
+    if (frames.length < 2) return 0;
+    final span = frames.last.at - frames.first.at;
+    return span <= Duration.zero
+        ? 0
+        : (frames.length - 1) *
+              Duration.microsecondsPerSecond /
+              span.inMicroseconds;
+  }
+
   /// Share (0–1) of frames with a body: a clip the model mostly misses is
   /// no use as a test.
   double get bodyFoundShare => frames.isEmpty

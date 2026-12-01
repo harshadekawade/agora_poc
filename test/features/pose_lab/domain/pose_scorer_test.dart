@@ -41,6 +41,12 @@ void main() {
       .score(reference, samples, clipWidth: clipWidth, clipHeight: clipHeight)!;
 
   group('reference track', () {
+    test("knows the clip's frame rate", () {
+      // A frame every 40 ms.
+      expect(reference.framesPerSecond, closeTo(25, 1e-9));
+      expect(ReferenceTrack(const []).framesPerSecond, 0);
+    });
+
     test('a joint between two frames is interpolated', () {
       final at = reference.positionOf(
         BodyLandmark.leftWrist,
