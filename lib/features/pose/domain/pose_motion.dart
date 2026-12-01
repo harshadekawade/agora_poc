@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,9 @@ class PoseMotionConfig {
     this.maxShift = 0.1,
     this.holdFor = const Duration(milliseconds: 200),
     this.turnCooldown = Duration.zero,
+    this.brakeWhenSlowing = false,
+    this.rangeWindow = Duration.zero,
+    this.rangeMargin = 0.02,
   });
 
   /// Smoothing while still: lower hides more jitter but drags more.
@@ -48,6 +52,21 @@ class PoseMotionConfig {
   /// rest (high knees 25 → 27 px). At ~8 checks a second fast turns cannot
   /// be predicted; only more checks help there.
   final Duration turnCooldown;
+
+  /// When a joint is slowing down, predict it slowing at the same rate and
+  /// stopping, instead of carrying on at full speed past its turn.
+  /// Back-and-forth moves (jumping jacks) slow into every turn, so this
+  /// acts before the turn, where [turnCooldown] only acts after it.
+  final bool brakeWhenSlowing;
+
+  /// Never predict a joint past the furthest it went within this recent
+  /// window (plus [rangeMargin]); zero: no cap. In a repeated move a hand
+  /// is not drawn beyond where it reached in the last reps.
+  final Duration rangeWindow;
+
+  /// How far past its recent range a joint may still be predicted (0–1 of
+  /// the picture), so a move that grows a little is not held back.
+  final double rangeMargin;
 }
 
 /// Turns the poses found a few times a second into a skeleton that can be
@@ -61,7 +80,9 @@ class PoseMotionConfig {
 ///   which hides the model's delay. A joint that reverses direction stops
 ///   predicting at once, so the skeleton does not shoot past a turning hand,
 ///   and (with [PoseMotionConfig.turnCooldown]) eases back in only once the
-///   movement is steady again.
+///   movement is steady again. Optionally a slowing joint is predicted to
+///   stop ([PoseMotionConfig.brakeWhenSlowing]) and no joint is predicted
+///   past its recent range ([PoseMotionConfig.rangeWindow]).
 /// - Holds joints, and the whole body, that drop out briefly.
 class PoseMotion {
   PoseMotion({this.config = const PoseMotionConfig()})
@@ -151,11 +172,15 @@ double _seconds(Duration duration) =>
 class _Joint {
   _Joint(this.config)
     : _x = _OneEuroFilter(config),
-      _y = _OneEuroFilter(config);
+      _y = _OneEuroFilter(config),
+      _xRange = _RecentRange(config.rangeWindow),
+      _yRange = _RecentRange(config.rangeWindow);
 
   final PoseMotionConfig config;
   final _OneEuroFilter _x;
   final _OneEuroFilter _y;
+  final _RecentRange _xRange;
+  final _RecentRange _yRange;
 
   PosePoint? _lastSeen;
   Duration? _lastSeenAt;
@@ -172,6 +197,8 @@ class _Joint {
         z: point.z,
         visibility: point.visibility,
       );
+      _xRange.add(seen.x, at);
+      _yRange.add(seen.y, at);
       _lastSeen = seen;
       _lastSeenAt = at;
       return seen;
@@ -191,19 +218,39 @@ class _Joint {
   PosePoint predict(PosePoint point, double leadSeconds, Duration now) {
     if (_isHeld || !point.isVisible) return point;
     return PosePoint(
-      x: point.x + _shift(_x, leadSeconds, now),
-      y: point.y + _shift(_y, leadSeconds, now),
+      x: _predictAxis(_x, _xRange, point.x, leadSeconds, now),
+      y: _predictAxis(_y, _yRange, point.y, leadSeconds, now),
       z: point.z,
       visibility: point.visibility,
     );
   }
 
-  double _shift(_OneEuroFilter axis, double leadSeconds, Duration now) {
-    final shift = (axis.speed * leadSeconds).clamp(
-      -config.maxShift,
-      config.maxShift,
-    );
-    return shift * _steadiness(axis.lastTurnAt, now);
+  double _predictAxis(
+    _OneEuroFilter axis,
+    _RecentRange range,
+    double seen,
+    double leadSeconds,
+    Duration now,
+  ) {
+    final shift = _travel(
+      axis,
+      leadSeconds,
+    ).clamp(-config.maxShift, config.maxShift);
+    final predicted = seen + shift * _steadiness(axis.lastTurnAt, now);
+    return range.clamp(predicted, config.rangeMargin);
+  }
+
+  /// How far the joint moves in [seconds]: at its current speed, or, when
+  /// braking and it is slowing down, slowing at the same rate until it
+  /// stops (never past the stop, never backwards).
+  double _travel(_OneEuroFilter axis, double seconds) {
+    final speed = axis.speed;
+    final acceleration = axis.acceleration;
+    if (!config.brakeWhenSlowing || speed * acceleration >= 0) {
+      return speed * seconds;
+    }
+    final untilStop = math.min(seconds, -speed / acceleration);
+    return speed * untilStop + acceleration * untilStop * untilStop / 2;
   }
 
   /// 0 just after a turn, rising to 1 over the cool-down.
@@ -219,6 +266,8 @@ class _Joint {
   void reset() {
     _x.reset();
     _y.reset();
+    _xRange.reset();
+    _yRange.reset();
     _lastSeen = null;
     _lastSeenAt = null;
     _isHeld = false;
@@ -235,8 +284,16 @@ class _OneEuroFilter {
   double _speed = 0;
   Duration? _lastTurnAt;
 
+  /// The unsmoothed speed between the last two values, for [acceleration].
+  double? _rawSpeed;
+  double _acceleration = 0;
+
   /// Units per second, smoothed.
   double get speed => _speed;
+
+  /// Units per second², smoothed like [speed]. Unlike [speed] it is not
+  /// reset at a turn: slowing into a turn is what it is there to show.
+  double get acceleration => _acceleration;
 
   /// When the movement last changed direction, if it has.
   Duration? get lastTurnAt => _lastTurnAt;
@@ -248,10 +305,20 @@ class _OneEuroFilter {
     if (previous == null || previousAt == null || at <= previousAt) {
       _value = value;
       _speed = 0;
+      _rawSpeed = null;
+      _acceleration = 0;
       return value;
     }
     final seconds = _seconds(at - previousAt);
     final rawSpeed = (value - previous) / seconds;
+    final previousRawSpeed = _rawSpeed;
+    if (previousRawSpeed != null) {
+      final rawAcceleration = (rawSpeed - previousRawSpeed) / seconds;
+      _acceleration +=
+          _alpha(config.speedCutoffHz, seconds) *
+          (rawAcceleration - _acceleration);
+    }
+    _rawSpeed = rawSpeed;
     // Turned round: the old speed would push the skeleton the wrong way.
     if (rawSpeed * _speed < 0) {
       _speed = 0;
@@ -269,11 +336,50 @@ class _OneEuroFilter {
     _at = null;
     _speed = 0;
     _lastTurnAt = null;
+    _rawSpeed = null;
+    _acceleration = 0;
   }
 
   /// Weight of a new value for a low-pass filter at [cutoffHz].
   static double _alpha(double cutoffHz, double seconds) {
     final timeConstant = 1 / (2 * math.pi * cutoffHz);
     return 1 / (1 + timeConstant / seconds);
+  }
+}
+
+/// The lowest and highest one coordinate went within a recent window.
+class _RecentRange {
+  _RecentRange(this.window);
+
+  /// Zero or less: nothing is kept and nothing is capped.
+  final Duration window;
+  final _seen = Queue<(Duration, double)>();
+  double _low = double.infinity;
+  double _high = double.negativeInfinity;
+
+  void add(double value, Duration at) {
+    if (window <= Duration.zero) return;
+    _seen.addLast((at, value));
+    while (at - _seen.first.$1 > window) {
+      _seen.removeFirst();
+    }
+    // Recomputed per detection (a few dozen values), not per drawn frame.
+    _low = double.infinity;
+    _high = double.negativeInfinity;
+    for (final (_, seen) in _seen) {
+      _low = math.min(_low, seen);
+      _high = math.max(_high, seen);
+    }
+  }
+
+  /// [value] kept within the range, widened by [margin]; unchanged when
+  /// nothing was seen.
+  double clamp(double value, double margin) =>
+      _seen.isEmpty ? value : value.clamp(_low - margin, _high + margin);
+
+  void reset() {
+    _seen.clear();
+    _low = double.infinity;
+    _high = double.negativeInfinity;
   }
 }

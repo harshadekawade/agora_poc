@@ -45,8 +45,9 @@ class PoseLabController extends Notifier<PoseLabState> {
   static const _analysisScale = 2;
 
   /// Drawings scored in every run: raw detections, then [PoseMotion] with
-  /// growing prediction, then with a turn cool-down. "Predict 150 ms" (the
-  /// default config) is what the call draws.
+  /// growing prediction, then with a turn cool-down, braking into turns,
+  /// a cap at the recent range, and both. "Predict 150 ms" (the default
+  /// config) is what the call draws.
   static const _drawings = <(String, PoseMotionConfig?)>[
     (PocStrings.poseLabRaw, null),
     (PocStrings.poseLabSmoothOnly, PoseMotionConfig(maxLead: Duration.zero)),
@@ -63,7 +64,16 @@ class PoseLabController extends Notifier<PoseLabState> {
       PocStrings.poseLabAdaptive150,
       PoseMotionConfig(turnCooldown: Duration(milliseconds: 400)),
     ),
+    (PocStrings.poseLabBraking150, PoseMotionConfig(brakeWhenSlowing: true)),
+    (PocStrings.poseLabRange150, PoseMotionConfig(rangeWindow: _rangeWindow)),
+    (
+      PocStrings.poseLabBrakingRange150,
+      PoseMotionConfig(brakeWhenSlowing: true, rangeWindow: _rangeWindow),
+    ),
   ];
+
+  /// About two reps of a fast exercise (jumping jacks take ~1 s each).
+  static const _rangeWindow = Duration(seconds: 2);
 
   /// Increases with every run; an older run that is still working backs out.
   int _run = 0;

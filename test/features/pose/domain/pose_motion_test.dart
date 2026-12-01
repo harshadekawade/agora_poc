@@ -145,6 +145,83 @@ void main() {
     });
   });
 
+  /// Feeds x values one [step] apart into a motion with [config].
+  PoseMotion fedWith(PoseMotionConfig config, List<double> xs) {
+    final motion = PoseMotion(config: config);
+    for (var i = 0; i < xs.length; i++) {
+      motion.add(TimedPose(body(xs[i]), at(i)));
+    }
+    return motion;
+  }
+
+  group('braking when slowing', () {
+    const braking = PoseMotionConfig(brakeWhenSlowing: true);
+
+    test('steady movement is predicted as usual', () {
+      final xs = [for (var i = 0; i < 12; i++) 0.3 + i * 0.01];
+
+      expect(
+        xOf(fedWith(braking, xs).at(at(11) + step)),
+        closeTo(xOf(fed(xs).at(at(11) + step)), 1e-6),
+      );
+    });
+
+    test('a hand slowing into a turn is predicted less far, but still '
+        'forward', () {
+      // Moving right, slowing down every frame.
+      final xs = [0.20, 0.28, 0.35, 0.41, 0.46, 0.50, 0.53, 0.55];
+      final braked = fedWith(braking, xs);
+      final plain = fed(xs);
+      final asSeen = xOf(braked.at(at(7)));
+      final brakedAhead = xOf(braked.at(at(7) + step));
+
+      expect(brakedAhead, greaterThanOrEqualTo(asSeen));
+      expect(brakedAhead, lessThan(xOf(plain.at(at(7) + step))));
+    });
+  });
+
+  group('capped at the recent range', () {
+    PoseMotionConfig capped(Duration window) =>
+        PoseMotionConfig(rangeWindow: window, rangeMargin: 0);
+
+    // Right to 0.42, back to 0.30, then right again fast.
+    const xs = [0.30, 0.36, 0.42, 0.36, 0.30, 0.36, 0.40];
+
+    test('a hand is not predicted past where it recently reached', () {
+      final rangeCapped = xOf(
+        fedWith(capped(const Duration(seconds: 2)), xs).at(at(6) + step),
+      );
+      final plain = xOf(fed(xs).at(at(6) + step));
+
+      expect(plain, greaterThan(0.42));
+      expect(rangeCapped, lessThanOrEqualTo(0.42));
+      expect(rangeCapped, lessThan(plain));
+    });
+
+    test('inside its range a hand is predicted as usual', () {
+      final wide = PoseMotionConfig(
+        rangeWindow: const Duration(seconds: 2),
+        rangeMargin: 1,
+      );
+
+      expect(
+        xOf(fedWith(wide, xs).at(at(6) + step)),
+        closeTo(xOf(fed(xs).at(at(6) + step)), 1e-9),
+      );
+    });
+
+    test('only the recent window counts', () {
+      // Only the last three frames (0.30, 0.36, 0.40) are in a 250 ms
+      // window, so the hand cannot be shown past the newest one.
+      final motion = fedWith(capped(const Duration(milliseconds: 250)), xs);
+
+      expect(
+        xOf(motion.at(at(6) + step)),
+        closeTo(xOf(motion.at(at(6))), 1e-9),
+      );
+    });
+  });
+
   test('a hand lost for a frame is held where last seen, then let go', () {
     final motion = fed([0.4, 0.4, 0.4]);
     final seen = xOf(motion.at(at(2)));

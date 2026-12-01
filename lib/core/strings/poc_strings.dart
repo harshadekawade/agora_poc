@@ -256,6 +256,9 @@ abstract final class PocStrings {
   static const poseLabPredict100 = 'Predict 100 ms';
   static const poseLabPredict150 = 'Predict 150 ms';
   static const poseLabAdaptive150 = 'Adaptive 150 ms';
+  static const poseLabBraking150 = 'Braking 150 ms';
+  static const poseLabRange150 = 'Range cap 150 ms';
+  static const poseLabBrakingRange150 = 'Braking + range 150 ms';
   static const poseLabDrawing = 'Drawing';
   static const poseLabHands = 'Hands avg';
   static const poseLabHandsWorst = 'Worst 5%';

@@ -148,7 +148,7 @@ void main() {
     expect(lab().phase, PoseLabPhase.done);
     expect(result.detections.detections, greaterThan(0));
     // Every drawing of a body that matches the reference scores no error.
-    expect(result.drawings, hasLength(6));
+    expect(result.drawings, hasLength(9));
     for (final drawing in result.drawings) {
       expect(
         drawing.score!.handErrorPx,
