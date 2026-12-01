@@ -135,14 +135,85 @@ void main() {
       expect(loop.takeReport().averageHeldBackMs, 60);
     });
 
-    test('hand-off is the delay not spent on the device', () {
+    test('hand-off is the delay not spent queued or on the device', () {
       const report = PoseLoopReport(
         detections: 1,
         totalLatencyMs: 100,
+        totalQueuedMs: 15,
         totalInferenceMs: 80,
       );
 
-      expect(report.averageHandOffMs, 20);
+      expect(report.averageHandOffMs, 5);
     });
+  });
+
+  group('frames keep flowing between detections', () {
+    test('the newest frame that came meanwhile is read the moment the '
+        'detection ends', () async {
+      final gate = Completer<void>();
+      detector
+        ..nextPose = standingPose()
+        ..gate = gate;
+      frames.emit(); // read at once (t = 1000 ms)
+      now += const Duration(milliseconds: 30);
+      frames.emit(); // kept...
+      now += const Duration(milliseconds: 30);
+      frames.emit(); // ...and replaced by this newer one (t = 1060 ms)
+      now += const Duration(milliseconds: 30);
+      detector.gate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(detector.detections, 2);
+      // Timed from when the frame came, not from when it was read.
+      expect(seen, const [
+        Duration(milliseconds: 1000),
+        Duration(milliseconds: 1060),
+      ]);
+      final report = loop.takeReport();
+      expect(report.averageQueuedMs, 15); // (0 + 30) / 2
+      expect(report.averageFrameWaitMs, 0);
+      expect(frames.isPaused, isFalse);
+    });
+
+    PoseDetectionLoop loopLimitedTo(Duration minInterval) => PoseDetectionLoop(
+      frames: frames.frames(),
+      detector: detector,
+      minInterval: minInterval,
+      clock: () => now,
+      onDetection: (_, _) {},
+      onError: (_) {},
+    );
+
+    test('a short hold-back keeps the source flowing', () async {
+      await loop.cancel();
+      loop = loopLimitedTo(const Duration(milliseconds: 100));
+
+      await detectOne(standingPose(), took: const Duration(milliseconds: 40));
+
+      expect(frames.isPaused, isFalse);
+    });
+
+    test(
+      'a long hold-back pauses the source and drops the kept frame',
+      () async {
+        await loop.cancel();
+        loop = loopLimitedTo(const Duration(milliseconds: 300));
+        final gate = Completer<void>();
+        detector.gate = gate;
+        frames.emit();
+        now += const Duration(milliseconds: 20);
+        frames.emit(); // kept while the detection runs
+        now += const Duration(milliseconds: 20);
+        detector.gate = null;
+        gate.complete();
+        await pumpEventQueue();
+
+        // 260 ms to wait: the source is paused and the stale frame dropped.
+        expect(frames.isPaused, isTrue);
+        expect(detector.detections, 1);
+        expect(loop.takeReport().averageHeldBackMs, 260);
+      },
+    );
   });
 }

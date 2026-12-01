@@ -70,17 +70,14 @@ void main() {
     expect(state().pose, isNotNull);
   });
 
-  test('the feed is paused while the model runs, then resumed', () async {
+  test('the feed keeps flowing while the model runs', () async {
+    // Restarting the feed after each detection cost 10–30 ms a cycle.
     setUpWith(FakeDetector()..gate = Completer<void>());
 
     await toggle();
     frames.emit();
     await settle();
-    expect(frames.isPaused, isTrue);
-
-    detector.gate!.complete();
-    await settle();
-    await settle();
+    expect(frames.isListening, isTrue);
     expect(frames.isPaused, isFalse);
   });
 
@@ -97,7 +94,7 @@ void main() {
     expect(h.engine.calls.last, 'videoQuality:standard');
   });
 
-  test('a slow model drops frames instead of queueing them', () async {
+  test('a slow model reads only the newest frame, never a queue', () async {
     setUpWith(FakeDetector()..gate = Completer<void>());
 
     await toggle();
@@ -110,8 +107,8 @@ void main() {
 
     detector.gate!.complete();
     await settle();
-    frames.emit();
     await settle();
+    // The two frames that came meanwhile make one detection, not two.
     expect(detector.detections, 2);
   });
 

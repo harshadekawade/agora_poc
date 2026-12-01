@@ -25,6 +25,7 @@ class PoseLoopReport {
     this.cycles = 0,
     this.frameWidth = 0,
     this.frameHeight = 0,
+    this.totalQueuedMs = 0,
   });
 
   final int detections;
@@ -33,9 +34,12 @@ class PoseLoopReport {
   final int totalInferenceMs;
   final int totalConvertMs;
 
-  /// From the frame reaching us to its points being ready: conversion,
-  /// model, and passing the frame to the model and back.
+  /// From the frame reaching us to its points being ready: time queued,
+  /// conversion, model, and passing the frame to the model and back.
   final int totalLatencyMs;
+
+  /// Frames kept while a detection ran waited this long before being read.
+  final int totalQueuedMs;
 
   /// Detections that found no body.
   final int bodyMissing;
@@ -66,11 +70,13 @@ class PoseLoopReport {
   double get averageFrameWaitMs => _average(totalFrameWaitMs, frameWaits);
   double get averageHeldBackMs => _average(totalHeldBackMs, detections);
   double get averageCycleMs => _average(totalCycleMs, cycles);
+  double get averageQueuedMs => _average(totalQueuedMs, detections);
 
   /// Passing the frame to the model and the points back (the part of
-  /// [averageLatencyMs] not spent on the device's conversion and model).
+  /// [averageLatencyMs] not spent queued or on the device's conversion
+  /// and model).
   double get averageHandOffMs =>
-      math.max(0, averageLatencyMs - averageInferenceMs);
+      math.max(0, averageLatencyMs - averageQueuedMs - averageInferenceMs);
 
   /// 0–1 of all detections.
   double get bodyMissingShare => _average(bodyMissing, detections);
@@ -93,6 +99,7 @@ class PoseLoopReport {
     cycles: cycles + other.cycles,
     frameWidth: other.frameWidth > 0 ? other.frameWidth : frameWidth,
     frameHeight: other.frameHeight > 0 ? other.frameHeight : frameHeight,
+    totalQueuedMs: totalQueuedMs + other.totalQueuedMs,
   );
 
   static double _average(int total, int count) =>
@@ -102,10 +109,13 @@ class PoseLoopReport {
 /// Runs a pose model over a stream of video frames: one frame at a time,
 /// and no more often than [minInterval].
 ///
-/// Between detections the frame stream is paused, which stops the frames at
-/// their source (see [CameraFrameSource.frames]): only the frames the model
-/// reads are copied out of the call engine, and a slow phone gets fewer
-/// detections instead of a backlog.
+/// The stream keeps flowing while a detection runs, and only the newest
+/// frame is kept: the next detection starts the moment the last one ends,
+/// on a frame at most one frame interval old, and a slow phone gets fewer
+/// detections instead of a backlog. Pausing the source between detections
+/// instead (see [CameraFrameSource.frames]) copies fewer frames but costs
+/// 10–30 ms a cycle restarting it, so it is done only when the rate limit
+/// holds detections back for longer than [pauseHoldBackFrom].
 ///
 /// Shared by tracking our own camera and the doctor tracking someone else's
 /// video, so both pace, time and count detections the same way.
@@ -128,6 +138,10 @@ class PoseDetectionLoop {
 
   static const _hands = [BodyLandmark.leftWrist, BodyLandmark.rightWrist];
 
+  /// A hold-back this long (a few frames at 25–30 fps) is worth pausing the
+  /// source for; shorter ones would only add its restart time.
+  static const pauseHoldBackFrom = Duration(milliseconds: 100);
+
   final PoseDetector _detector;
   final Duration _minInterval;
   final PoseClock _clock;
@@ -139,8 +153,15 @@ class PoseDetectionLoop {
   bool _isCancelled = false;
   Duration _lastStart = Duration.zero;
 
-  /// When the next frame was asked for; null while one is being read.
-  Duration? _resumedAt;
+  /// True from a detection starting until the loop is ready for the next
+  /// frame (after any hold-back).
+  bool _isBusy = false;
+
+  /// The newest frame that came while busy, and when it came.
+  ({CameraFrame frame, Duration at})? _pending;
+
+  /// When the loop became ready for the next frame; null while busy.
+  Duration? _readyAt;
   Duration? _previousStart;
   PoseLoopReport _report = const PoseLoopReport();
 
@@ -156,30 +177,40 @@ class PoseDetectionLoop {
   Future<void> cancel() async {
     _isCancelled = true;
     _resumeTimer?.cancel();
+    _pending = null;
     await _frames.cancel();
   }
 
   void _onFrame(CameraFrame frame) {
-    // A frame can slip in while the source handles the pause.
-    if (_frames.isPaused || _isCancelled) return;
-    _frames.pause();
+    if (_isCancelled) return;
     final now = _clock();
+    if (_isBusy) {
+      // Replaces any older one: only the newest frame is worth reading.
+      _pending = (frame: frame, at: now);
+      return;
+    }
+    _start(frame, arrivedAt: now);
+  }
+
+  /// [arrivedAt] is the frame's time: what its points are timed from.
+  void _start(CameraFrame frame, {required Duration arrivedAt}) {
+    _isBusy = true;
+    final now = _clock();
+    _report += PoseLoopReport(totalQueuedMs: (now - arrivedAt).inMilliseconds);
     _timeCycle(frame, now);
     _lastStart = now;
-    unawaited(_detect(frame, _lastStart));
+    unawaited(_detect(frame, arrivedAt));
   }
 
   /// How long the frame took to come, and the time since the last one.
   void _timeCycle(CameraFrame frame, Duration now) {
-    final resumedAt = _resumedAt;
+    final readyAt = _readyAt;
     final previousStart = _previousStart;
-    _resumedAt = null;
+    _readyAt = null;
     _previousStart = now;
     _report += PoseLoopReport(
-      totalFrameWaitMs: resumedAt == null
-          ? 0
-          : (now - resumedAt).inMilliseconds,
-      frameWaits: resumedAt == null ? 0 : 1,
+      totalFrameWaitMs: readyAt == null ? 0 : (now - readyAt).inMilliseconds,
+      frameWaits: readyAt == null ? 0 : 1,
       totalCycleMs: previousStart == null
           ? 0
           : (now - previousStart).inMilliseconds,
@@ -220,18 +251,30 @@ class PoseDetectionLoop {
     if (_isCancelled) return;
     final wait = _minInterval - (_clock() - _lastStart);
     if (wait <= Duration.zero) {
-      _askForNextFrame();
+      _readyForNextFrame();
       return;
     }
     _report += PoseLoopReport(totalHeldBackMs: wait.inMilliseconds);
+    final isPausing = wait >= pauseHoldBackFrom;
+    if (isPausing) {
+      // Nothing is read for a while: stop the copies at the source, and
+      // drop the frame kept so far (it would be stale by then).
+      _frames.pause();
+      _pending = null;
+    }
     _resumeTimer = Timer(wait, () {
-      if (!_isCancelled) _askForNextFrame();
+      if (_isCancelled) return;
+      _readyForNextFrame();
+      if (isPausing) _frames.resume();
     });
   }
 
-  void _askForNextFrame() {
-    // Before resuming: a frame may arrive while the source restarts.
-    _resumedAt = _clock();
-    _frames.resume();
+  /// Reads the frame kept meanwhile at once, or the next one to come.
+  void _readyForNextFrame() {
+    _isBusy = false;
+    _readyAt = _clock();
+    final pending = _pending;
+    _pending = null;
+    if (pending != null) _start(pending.frame, arrivedAt: pending.at);
   }
 }

@@ -10,7 +10,8 @@ String poseRatesLogLine(PoseLoopReport report, {required Duration window}) {
   final modelMs = report.averageInferenceMs - report.averageConvertMs;
   return '${perSecond.toStringAsFixed(1)}/s, '
       'frame→points ${report.averageLatencyMs.round()} ms '
-      '(convert ${report.averageConvertMs.round()}, '
+      '(queued ${report.averageQueuedMs.round()}, '
+      'convert ${report.averageConvertMs.round()}, '
       'model ${modelMs.round()}, '
       'hand-off ${report.averageHandOffMs.round()}), '
       'cycle ${report.averageCycleMs.round()} ms '
