@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'body_pose.dart';
+import 'pose_rhythm.dart';
 
 /// Tuning for [PoseMotion]. Coordinates are 0–1 of the picture, so speeds
 /// are "picture widths per second".
@@ -20,6 +21,7 @@ class PoseMotionConfig {
     this.brakeWhenSlowing = false,
     this.rangeWindow = Duration.zero,
     this.rangeMargin = 0.02,
+    this.rhythm,
   });
 
   /// Smoothing while still: lower hides more jitter but drags more.
@@ -67,6 +69,11 @@ class PoseMotionConfig {
   /// How far past its recent range a joint may still be predicted (0–1 of
   /// the picture), so a move that grows a little is not held back.
   final double rangeMargin;
+
+  /// Follow repeated movements ([PoseRhythm]): once two similar reps are
+  /// seen, joints are predicted from the previous rep instead of from their
+  /// speed. Null: off.
+  final PoseRhythmConfig? rhythm;
 }
 
 /// Turns the poses found a few times a second into a skeleton that can be
@@ -83,13 +90,27 @@ class PoseMotionConfig {
 ///   movement is steady again. Optionally a slowing joint is predicted to
 ///   stop ([PoseMotionConfig.brakeWhenSlowing]) and no joint is predicted
 ///   past its recent range ([PoseMotionConfig.rangeWindow]).
+/// - Optionally ([PoseMotionConfig.rhythm]) follows a repeated movement and
+///   predicts from the previous rep, which shows the turns ahead.
 /// - Holds joints, and the whole body, that drop out briefly.
 class PoseMotion {
   PoseMotion({this.config = const PoseMotionConfig()})
-    : _joints = [for (final _ in BodyLandmark.values) _Joint(config)];
+    : _joints = [for (final _ in BodyLandmark.values) _Joint(config)],
+      _rhythm = switch (config.rhythm) {
+        final PoseRhythmConfig rhythm => PoseRhythm(rhythm),
+        null => null,
+      };
 
   final PoseMotionConfig config;
   final List<_Joint> _joints;
+  final PoseRhythm? _rhythm;
+
+  /// Whether a repeated movement is being followed (see
+  /// [PoseMotionConfig.rhythm]).
+  bool get isFollowingRhythm => _rhythm?.isLocked ?? false;
+
+  /// The rep length being followed, if any.
+  Duration? get rhythmRep => isFollowingRhythm ? _rhythm?.rep : null;
 
   BodyPose? _latest;
   Duration? _latestAt;
@@ -107,7 +128,7 @@ class PoseMotion {
             latest.imageHeight != pose.imageHeight)) {
       _resetJoints();
     }
-    _latest = BodyPose(
+    final seen = BodyPose(
       imageWidth: pose.imageWidth,
       imageHeight: pose.imageHeight,
       points: [
@@ -115,12 +136,18 @@ class PoseMotion {
           _joints[i].take(pose.points[i], sample.takenAt),
       ],
     );
+    _rhythm?.add(seen, sample.takenAt);
+    _latest = seen;
     _latestAt = sample.takenAt;
     _lostAt = null;
   }
 
-  /// No body in the latest frame, taken [at].
-  void markLost(Duration at) => _lostAt ??= at;
+  /// No body in the latest frame, taken [at]. A rhythm is let go: the
+  /// movement during the gap is unknown.
+  void markLost(Duration at) {
+    _lostAt ??= at;
+    _rhythm?.clear();
+  }
 
   /// Forgets everything, e.g. when the tracked person changes.
   void clear() {
@@ -144,21 +171,57 @@ class PoseMotion {
     final lead = _seconds(
       _clamp(now - latestAt, Duration.zero, config.maxLead),
     );
-    if (lead == 0) return latest;
+    final bySpeed = lead == 0
+        ? latest
+        : BodyPose(
+            imageWidth: latest.imageWidth,
+            imageHeight: latest.imageHeight,
+            points: [
+              for (var i = 0; i < _joints.length; i++)
+                _joints[i].predict(latest.points[i], lead, now),
+            ],
+          );
+    return _byRhythm(bySpeed, latest, latestAt, now) ?? bySpeed;
+  }
+
+  /// [bySpeed] moved toward the rhythm's prediction as the rhythm takes
+  /// over; null when no rhythm is followed. Held or unseen joints keep
+  /// [bySpeed], which leaves them where they were seen.
+  BodyPose? _byRhythm(
+    BodyPose bySpeed,
+    BodyPose latest,
+    Duration latestAt,
+    Duration now,
+  ) {
+    final rhythm = _rhythm;
+    final points = rhythm?.predict(latest, latestAt, now);
+    if (rhythm == null || points == null) return null;
+    final weight = rhythm.weightAt(now);
     return BodyPose(
       imageWidth: latest.imageWidth,
       imageHeight: latest.imageHeight,
       points: [
         for (var i = 0; i < _joints.length; i++)
-          _joints[i].predict(latest.points[i], lead, now),
+          _joints[i]._isHeld || !latest.points[i].isVisible
+              ? bySpeed.points[i]
+              : _mix(bySpeed.points[i], points[i], weight),
       ],
     );
   }
+
+  static PosePoint _mix(PosePoint from, PosePoint to, double weight) =>
+      PosePoint(
+        x: from.x + (to.x - from.x) * weight,
+        y: from.y + (to.y - from.y) * weight,
+        z: from.z,
+        visibility: from.visibility,
+      );
 
   void _resetJoints() {
     for (final joint in _joints) {
       joint.reset();
     }
+    _rhythm?.clear();
   }
 
   static Duration _clamp(Duration value, Duration low, Duration high) =>

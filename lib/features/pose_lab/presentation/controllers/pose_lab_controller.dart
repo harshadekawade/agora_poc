@@ -9,6 +9,7 @@ import '../../../pose/domain/body_pose.dart';
 import '../../../pose/domain/pose_detection_loop.dart';
 import '../../../pose/domain/pose_detector.dart';
 import '../../../pose/domain/pose_motion.dart';
+import '../../../pose/domain/pose_rhythm.dart';
 import '../../../pose/presentation/controllers/pose_rates_log.dart';
 import '../../../pose/presentation/providers/pose_providers.dart';
 import '../../domain/pose_lab_sources.dart';
@@ -46,8 +47,9 @@ class PoseLabController extends Notifier<PoseLabState> {
 
   /// Drawings scored in every run: raw detections, then [PoseMotion] with
   /// growing prediction, then with a turn cool-down, braking into turns,
-  /// a cap at the recent range, and both. "Predict 150 ms" (the default
-  /// config) is what the call draws.
+  /// a cap at the recent range, both, then following the rhythm of a
+  /// repeated movement. "Predict 150 ms" (the default config) is what the
+  /// call draws.
   static const _drawings = <(String, PoseMotionConfig?)>[
     (PocStrings.poseLabRaw, null),
     (PocStrings.poseLabSmoothOnly, PoseMotionConfig(maxLead: Duration.zero)),
@@ -70,7 +72,16 @@ class PoseLabController extends Notifier<PoseLabState> {
       PocStrings.poseLabBrakingRange150,
       PoseMotionConfig(brakeWhenSlowing: true, rangeWindow: _rangeWindow),
     ),
+    (PocStrings.poseLabRhythm, PoseMotionConfig(rhythm: PoseRhythmConfig())),
+    (
+      PocStrings.poseLabRhythmBraking,
+      PoseMotionConfig(brakeWhenSlowing: true, rhythm: PoseRhythmConfig()),
+    ),
   ];
+
+  /// The reference is fed to the rep search at about the live detection
+  /// rate, so both search alike.
+  static const _referenceRhythmEvery = Duration(milliseconds: 75);
 
   /// About two reps of a fast exercise (jumping jacks take ~1 s each).
   static const _rangeWindow = Duration(seconds: 2);
@@ -194,6 +205,7 @@ class PoseLabController extends Notifier<PoseLabState> {
         config == null ? null : PoseMotion(config: config),
     ];
     final samples = [for (final _ in _drawings) <PoseScoreSample>[]];
+    final rhythms = [for (final _ in _drawings) _RhythmStats()];
     var detections = const PoseLoopReport();
     TimedPose? latest;
     ({Duration position, Duration at})? anchor;
@@ -216,6 +228,7 @@ class PoseLabController extends Notifier<PoseLabState> {
           processor: processor,
           reference: reference,
           samples: samples,
+          rhythms: rhythms,
           detections:
               detections + (_loop?.takeReport() ?? const PoseLoopReport()),
           playedFor: _clock() - (startedAt ?? _clock()),
@@ -240,12 +253,15 @@ class PoseLabController extends Notifier<PoseLabState> {
         if (!_isCurrent(run)) return;
         final pose = detection.pose;
         latest = pose == null ? null : TimedPose(pose, frameAt);
-        for (final motion in motions.nonNulls) {
+        for (var i = 0; i < motions.length; i++) {
+          final motion = motions[i];
+          if (motion == null) continue;
           if (latest case final sample?) {
             motion.add(sample);
           } else {
             motion.markLost(frameAt);
           }
+          if (motion.config.rhythm != null) rhythms[i].record(motion);
         }
         state = state.copyWith(sample: () => latest);
       },
@@ -305,6 +321,7 @@ class PoseLabController extends Notifier<PoseLabState> {
     required PoseProcessor processor,
     required ReferenceTrack reference,
     required List<List<PoseScoreSample>> samples,
+    required List<_RhythmStats> rhythms,
     required PoseLoopReport detections,
     required Duration playedFor,
     required int run,
@@ -345,14 +362,44 @@ class PoseLabController extends Notifier<PoseLabState> {
       // The most detections the clip can give.
       'clip ${reference.framesPerSecond.toStringAsFixed(1)} fps',
     );
-    for (final drawing in result.drawings) {
-      _logScore(drawing.label, drawing.score);
+    final referenceRep = _referenceRep(reference);
+    for (var i = 0; i < result.drawings.length; i++) {
+      final drawing = result.drawings[i];
+      _logScore(
+        drawing.label,
+        drawing.score,
+        rhythms[i].logNote(referenceRep: referenceRep),
+      );
     }
   }
 
-  void _logScore(String label, TrackingScore? score) {
+  /// The rep length the rep search finds on the reference (the median while
+  /// locked on), to check the live search locks onto the right rhythm.
+  static Duration? _referenceRep(ReferenceTrack reference) {
+    final rhythm = PoseRhythm();
+    final reps = <Duration>[];
+    Duration? fedAt;
+    for (final frame in reference.frames) {
+      final pose = frame.pose;
+      if (pose == null) {
+        rhythm.clear();
+        continue;
+      }
+      final lastFed = fedAt;
+      if (lastFed != null && frame.at - lastFed < _referenceRhythmEvery) {
+        continue;
+      }
+      rhythm.add(pose, frame.at);
+      fedAt = frame.at;
+      final rep = rhythm.rep;
+      if (rhythm.isLocked && rep != null) reps.add(rep);
+    }
+    return _median(reps);
+  }
+
+  void _logScore(String label, TrackingScore? score, [String note = '']) {
     if (score == null) {
-      _log('Pose lab: $label: nothing to compare');
+      _log('Pose lab: $label: nothing to compare$note');
       return;
     }
     _log(
@@ -362,7 +409,7 @@ class PoseLabController extends Notifier<PoseLabState> {
       'body ${score.bodyErrorPx.round()} px, '
       'angles ${PocStrings.poseLabDegrees(score.angleErrorDeg)} avg, '
       '${PocStrings.poseLabDegrees(score.angleErrorP95Deg)} p95, '
-      'lag ${score.lagMs} ms${_timingCheckLog(score.timingCheck)}',
+      'lag ${score.lagMs} ms${_timingCheckLog(score.timingCheck)}$note',
     );
   }
 
@@ -399,4 +446,35 @@ class PoseLabController extends Notifier<PoseLabState> {
     if (!ref.mounted) return;
     ref.read(callLogProvider.notifier).add(message);
   }
+}
+
+Duration? _median(List<Duration> values) {
+  if (values.isEmpty) return null;
+  final sorted = [...values]..sort();
+  return sorted[sorted.length ~/ 2];
+}
+
+/// How often a rhythm drawing was locked on, and to which rep length.
+class _RhythmStats {
+  var _detections = 0;
+  final _reps = <Duration>[];
+
+  void record(PoseMotion motion) {
+    _detections++;
+    final rep = motion.rhythmRep;
+    if (rep != null) _reps.add(rep);
+  }
+
+  /// For the drawing's log line; empty for drawings without a rhythm.
+  String logNote({required Duration? referenceRep}) {
+    if (_detections == 0) return '';
+    final locked = (_reps.length * 100 / _detections).round();
+    return ' · rhythm: locked $locked%, '
+        'rep ${_seconds(_median(_reps))} '
+        '(reference ${_seconds(referenceRep)})';
+  }
+
+  static String _seconds(Duration? value) => value == null
+      ? '–'
+      : '${(value.inMilliseconds / 1000).toStringAsFixed(2)} s';
 }

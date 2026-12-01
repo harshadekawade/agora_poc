@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:agora_poc/features/pose/domain/body_pose.dart';
 import 'package:agora_poc/features/pose/domain/pose_motion.dart';
+import 'package:agora_poc/features/pose/domain/pose_rhythm.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -219,6 +222,76 @@ void main() {
         xOf(motion.at(at(6) + step)),
         closeTo(xOf(motion.at(at(6))), 1e-9),
       );
+    });
+  });
+
+  group('following a rhythm', () {
+    const rhythmic = PoseMotionConfig(rhythm: PoseRhythmConfig());
+    const detectionEvery = Duration(milliseconds: 75);
+    const lead = Duration(milliseconds: 150);
+
+    /// A hand swinging 0.15 either side, one rep every 800 ms.
+    double swing(Duration time) =>
+        0.5 + 0.15 * math.sin(2 * math.pi * time.inMilliseconds / 800);
+
+    /// Average distance from the hand, [lead] after each detection once
+    /// the movement has gone on for 3 s.
+    double averageError(PoseMotionConfig config) {
+      final motion = PoseMotion(config: config);
+      var total = 0.0;
+      var count = 0;
+      for (
+        var time = Duration.zero;
+        time < const Duration(seconds: 8);
+        time += detectionEvery
+      ) {
+        motion.add(TimedPose(body(swing(time)), time));
+        if (time < const Duration(seconds: 3)) continue;
+        total += (xOf(motion.at(time + lead)) - swing(time + lead)).abs();
+        count++;
+      }
+      return total / count;
+    }
+
+    test('a repeated movement is drawn closer than by speed alone', () {
+      final byRhythm = averageError(rhythmic);
+      final bySpeed = averageError(const PoseMotionConfig());
+
+      expect(byRhythm, lessThan(bySpeed / 2));
+    });
+
+    test('a repeated movement is followed, at its rep length', () {
+      final motion = PoseMotion(config: rhythmic);
+      for (var i = 0; i < 60; i++) {
+        motion.add(
+          TimedPose(body(swing(detectionEvery * i)), detectionEvery * i),
+        );
+      }
+
+      expect(motion.isFollowingRhythm, isTrue);
+      expect(motion.rhythmRep!.inMilliseconds, closeTo(800, 40));
+    });
+
+    test('a lost body lets the rhythm go', () {
+      final motion = PoseMotion(config: rhythmic);
+      for (var i = 0; i < 60; i++) {
+        motion.add(
+          TimedPose(body(swing(detectionEvery * i)), detectionEvery * i),
+        );
+      }
+
+      motion.markLost(detectionEvery * 60);
+
+      expect(motion.isFollowingRhythm, isFalse);
+    });
+
+    test('off by default', () {
+      final motion = fed([
+        for (var i = 0; i < 60; i++) swing(detectionEvery * i),
+      ]);
+
+      expect(motion.isFollowingRhythm, isFalse);
+      expect(motion.rhythmRep, isNull);
     });
   });
 
