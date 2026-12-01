@@ -20,16 +20,28 @@ abstract final class CallLayoutPlanner {
   /// Up to this many tiles, everyone is big enough to need full quality.
   static const _fullQualityTileLimit = 2;
 
-  /// Screen shares first (they carry the content), then people in join
-  /// order, then us last. Our own shared screen is not shown back to us
-  /// (it would be a black self-capture); the sharing banner covers it.
+  /// Shared videos first (the exercise to follow), then shared screens,
+  /// then people in join order, then us last. Our own shared screen is not
+  /// shown back to us (it would be a black self-capture; the sharing banner
+  /// covers it), but a video we share is, so we see what the others see.
   static List<CallTile> tiles(CallState state) => [
     for (final uid in state.participants.keys)
-      if (state.isScreenShare(uid)) CallTile.remote(uid),
+      if (state.isVideoShare(uid)) CallTile.remote(uid),
     for (final uid in state.participants.keys)
-      if (!state.isScreenShare(uid)) CallTile.remote(uid),
+      if (state.isShare(uid) && !state.isVideoShare(uid)) CallTile.remote(uid),
+    for (final uid in state.participants.keys)
+      if (!state.isShare(uid)) CallTile.remote(uid),
+    if (state.isVideoSharing) const CallTile.localVideoShare(),
     const CallTile.localCamera(),
   ];
+
+  /// What grid view shows: at most [maxGridTiles]. With more, the last
+  /// slot stays our own camera, so we never lose sight of ourselves.
+  static List<CallTile> gridTiles(CallState state) {
+    final all = tiles(state);
+    if (all.length <= maxGridTiles) return all;
+    return [...all.take(maxGridTiles - 1), const CallTile.localCamera()];
+  }
 
   /// Who fills the screen in speaker view: whoever the user focused (any
   /// tile, our own camera included), else the automatic choice.
@@ -44,19 +56,24 @@ abstract final class CallLayoutPlanner {
     return _automaticMainTile(state);
   }
 
-  /// The pinned tile, if it is still on screen (people can leave).
+  /// The pinned tile, if it is still on screen (people can leave, and a
+  /// shared video can stop).
   static CallTile? _validPin(CallState state) {
     final pinned = state.pinnedTile;
     if (pinned == null) return null;
-    if (pinned.isLocal) return pinned;
-    return state.participants.containsKey(pinned.uid) ? pinned : null;
+    final isShown = switch (pinned.kind) {
+      CallTileKind.localCamera => true,
+      CallTileKind.localVideoShare => state.isVideoSharing,
+      CallTileKind.remote => state.participants.containsKey(pinned.uid),
+    };
+    return isShown ? pinned : null;
   }
 
-  /// Someone's screen, else whoever is talking, else the first other
-  /// person, else us.
+  /// Someone's shared video, else their screen, else whoever is talking,
+  /// else the first other person, else us.
   static CallTile _automaticMainTile(CallState state) {
-    for (final uid in state.participants.keys) {
-      if (state.isScreenShare(uid)) return CallTile.remote(uid);
+    for (final tile in tiles(state)) {
+      if (!tile.isLocal && state.isShare(tile.uid)) return tile;
     }
     final speaker = state.activeSpeakerUid;
     if (speaker != null && state.participants.containsKey(speaker)) {
@@ -89,18 +106,24 @@ abstract final class CallLayoutPlanner {
 
   /// Remote uids that should get the full-quality stream; everyone else
   /// gets Agora's low stream, which saves bandwidth (and cost) for small
-  /// tiles. Screen shares always get full quality so text stays readable.
+  /// tiles. Shares always get full quality: text in a screen stays
+  /// readable and an exercise video stays clear, even as a thumbnail. So
+  /// does a person whose movement we track: the model reads their video,
+  /// and the small stream is too coarse and too choppy for it.
   static Set<int> highQualityUids(CallState state) {
     final remoteUids = state.participants.keys;
-    final screens = remoteUids.where(state.isScreenShare);
+    final always = {
+      ...remoteUids.where(state.isShare),
+      ?state.trackedUid,
+    }.where(state.participants.containsKey);
     switch (state.layout) {
       case CallLayout.speaker:
         final main = mainTile(state);
-        return {...screens, if (!main.isLocal) main.uid};
+        return {...always, if (!main.isLocal) main.uid};
       case CallLayout.grid:
-        final visible = tiles(state).take(maxGridTiles).length;
+        final visible = gridTiles(state).length;
         if (visible <= _fullQualityTileLimit) return remoteUids.toSet();
-        return screens.toSet();
+        return always.toSet();
     }
   }
 }

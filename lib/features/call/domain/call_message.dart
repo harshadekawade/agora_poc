@@ -19,6 +19,8 @@ final class PresenceMessage extends CallMessage {
     required this.role,
     required this.isHandRaised,
     this.screenShareUid,
+    this.videoShareUid,
+    this.trackedUid,
   });
 
   final String name;
@@ -27,6 +29,13 @@ final class PresenceMessage extends CallMessage {
 
   /// Set while this person is sharing their screen as a second uid.
   final int? screenShareUid;
+
+  /// Set while this person is sharing a video file as a second uid.
+  final int? videoShareUid;
+
+  /// Whose movement this person (a doctor) is tracking, if anyone's. Sent
+  /// with presence so it is repeated and reaches late joiners.
+  final int? trackedUid;
 }
 
 final class ChatMessageSent extends CallMessage {
@@ -64,7 +73,11 @@ final class PoseMessage extends CallMessage {
     required this.imageWidth,
     required this.imageHeight,
     required this.values,
+    this.ageMs = 0,
   });
+
+  /// Older ages are clamped to this: such a pose is about to go stale.
+  static const maxAgeMs = 2000;
 
   static const landmarkCount = 33;
   static const valuesPerLandmark = 3;
@@ -81,6 +94,10 @@ final class PoseMessage extends CallMessage {
   /// [landmarkCount] × (x, y, visibility), or null when there is no body to
   /// show (none in view, or tracking turned off).
   final List<int>? values;
+
+  /// How long before sending the sender's camera saw this body, so the
+  /// receiver can predict the skeleton to "now".
+  final int ageMs;
 }
 
 /// JSON wire format, versioned so old and new POC builds can coexist.
@@ -103,6 +120,8 @@ abstract final class CallMessageCodec {
           :final role,
           :final isHandRaised,
           :final screenShareUid,
+          :final videoShareUid,
+          :final trackedUid,
         ) =>
           {
             't': 'p',
@@ -110,6 +129,8 @@ abstract final class CallMessageCodec {
             'r': role.name,
             'h': isHandRaised,
             's': ?screenShareUid,
+            'vs': ?videoShareUid,
+            'tk': ?trackedUid,
           },
         ChatMessageSent(:final text) => {
           't': 'c',
@@ -118,12 +139,19 @@ abstract final class CallMessageCodec {
         HandRaisedMessage(:final isRaised) => {'t': 'h', 'h': isRaised},
         MuteRequestMessage(:final targetUid) => {'t': 'm', 'u': targetUid},
         RemoveRequestMessage(:final targetUid) => {'t': 'r', 'u': targetUid},
-        PoseMessage(:final imageWidth, :final imageHeight, :final values) => {
-          't': 'b',
-          'w': imageWidth,
-          'g': imageHeight,
-          'b': ?values,
-        },
+        PoseMessage(
+          :final imageWidth,
+          :final imageHeight,
+          :final values,
+          :final ageMs,
+        ) =>
+          {
+            't': 'b',
+            'w': imageWidth,
+            'g': imageHeight,
+            'b': ?values,
+            if (ageMs > 0) 'a': ageMs.clamp(0, PoseMessage.maxAgeMs),
+          },
       },
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(json)));
@@ -173,6 +201,11 @@ abstract final class CallMessageCodec {
     if (width is! int || height is! int || width <= 0 || height <= 0) {
       return null;
     }
+    // Optional (older builds do not send it); anything odd counts as fresh.
+    final age = switch (json['a']) {
+      final int ms => ms.clamp(0, PoseMessage.maxAgeMs),
+      _ => 0,
+    };
     if (values == null) {
       return PoseMessage(imageWidth: width, imageHeight: height, values: null);
     }
@@ -183,6 +216,7 @@ abstract final class CallMessageCodec {
       imageWidth: width,
       imageHeight: height,
       values: List<int>.unmodifiable(values.cast<int>()),
+      ageMs: age,
     );
   }
 
@@ -191,8 +225,12 @@ abstract final class CallMessageCodec {
     final roleName = json['r'];
     final raised = json['h'];
     final shareUid = json['s'];
+    final videoUid = json['vs'];
+    final trackedUid = json['tk'];
     if (name is! String || roleName is! String || raised is! bool) return null;
     if (shareUid != null && shareUid is! int) return null;
+    if (videoUid != null && videoUid is! int) return null;
+    if (trackedUid != null && trackedUid is! int) return null;
     final role = ParticipantRole.values.where((r) => r.name == roleName);
     if (role.isEmpty) return null;
     return PresenceMessage(
@@ -200,6 +238,8 @@ abstract final class CallMessageCodec {
       role: role.first,
       isHandRaised: raised,
       screenShareUid: shareUid as int?,
+      videoShareUid: videoUid as int?,
+      trackedUid: trackedUid as int?,
     );
   }
 

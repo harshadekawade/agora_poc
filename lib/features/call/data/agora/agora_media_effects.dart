@@ -23,16 +23,21 @@ class AgoraMediaEffects implements MediaEffects {
       .isFeatureAvailableOnDevice(FeatureType.videoVirtualBackground);
 
   @override
-  Future<void> setVideoQuality(VideoQuality quality) =>
-      _host.engine.setVideoEncoderConfiguration(
-        VideoEncoderConfiguration(
-          dimensions: VideoDimensions(
-            width: quality.width,
-            height: quality.height,
-          ),
-          frameRate: quality.frameRate,
-        ),
-      );
+  Future<void> setVideoQuality(
+    VideoQuality quality, {
+    bool isMotionCaptured = false,
+  }) => _host.engine.setVideoEncoderConfiguration(
+    VideoEncoderConfiguration(
+      dimensions: VideoDimensions(width: quality.width, height: quality.height),
+      frameRate: isMotionCaptured
+          ? VideoQuality.motionFrameRate
+          : quality.frameRate,
+      // Null keeps Agora's default (sharpness first).
+      degradationPreference: isMotionCaptured
+          ? DegradationPreference.maintainFramerate
+          : null,
+    ),
+  );
 
   @override
   Future<void> setNoiseSuppression(bool enabled) => _host.engine.setAINSMode(

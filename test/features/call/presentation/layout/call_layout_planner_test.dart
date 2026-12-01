@@ -2,16 +2,25 @@ import 'package:agora_poc/features/call/presentation/layout/call_layout_planner.
 import 'package:agora_poc/features/call/presentation/state/call_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// [screens] and [videos]: share uid → owner uid.
 CallState callWith(
   List<int> uids, {
   Map<int, int> screens = const {},
+  Map<int, int> videos = const {},
+  bool isVideoSharing = false,
   CallLayout layout = CallLayout.grid,
   CallTile? pinned,
   int? speaker,
 }) => CallState(
   status: CallStatus.inCall,
   participants: {for (final uid in uids) uid: Participant(uid: uid)},
-  screenShareOwners: screens,
+  shares: {
+    for (final MapEntry(key: uid, value: owner) in screens.entries)
+      uid: SharedStream(ownerUid: owner, kind: ShareKind.screen),
+    for (final MapEntry(key: uid, value: owner) in videos.entries)
+      uid: SharedStream(ownerUid: owner, kind: ShareKind.video),
+  },
+  isVideoSharing: isVideoSharing,
   layout: layout,
   pinnedTile: pinned,
   activeSpeakerUid: speaker,
@@ -29,6 +38,27 @@ void main() {
         const CallTile.remote(2),
         const CallTile.localCamera(),
       ]);
+    });
+  });
+
+  group('grid tiles', () {
+    test('up to the limit, everyone is shown', () {
+      final state = callWith(List.generate(8, (i) => i + 1));
+
+      expect(
+        CallLayoutPlanner.gridTiles(state),
+        CallLayoutPlanner.tiles(state),
+      );
+    });
+
+    test('over the limit, the last slot is still our own camera', () {
+      final state = callWith(List.generate(12, (i) => i + 1));
+      final grid = CallLayoutPlanner.gridTiles(state);
+
+      expect(grid, hasLength(CallLayoutPlanner.maxGridTiles));
+      expect(grid.last, const CallTile.localCamera());
+      expect(grid.first, const CallTile.remote(1));
+      expect(grid, isNot(contains(const CallTile.remote(9))));
     });
   });
 
@@ -165,5 +195,84 @@ void main() {
       CallLayoutPlanner.isFullBleed(callWith([5], layout: CallLayout.speaker)),
       isFalse,
     );
+  });
+
+  group('shared videos', () {
+    test('a shared video comes first, before screens and people', () {
+      expect(
+        CallLayoutPlanner.tiles(
+          callWith([1, 9, 8], screens: {9: 1}, videos: {8: 1}),
+        ),
+        [
+          const CallTile.remote(8),
+          const CallTile.remote(9),
+          const CallTile.remote(1),
+          const CallTile.localCamera(),
+        ],
+      );
+    });
+
+    test('a shared video is the automatic main tile, over a screen', () {
+      expect(
+        CallLayoutPlanner.mainTile(
+          callWith(
+            [1, 9, 8],
+            screens: {9: 1},
+            videos: {8: 1},
+            speaker: 1,
+            layout: CallLayout.speaker,
+          ),
+        ),
+        const CallTile.remote(8),
+      );
+    });
+
+    test('our own shared video has a tile only while we share it', () {
+      expect(CallLayoutPlanner.tiles(callWith([5], isVideoSharing: true)), [
+        const CallTile.remote(5),
+        const CallTile.localVideoShare(),
+        const CallTile.localCamera(),
+      ]);
+      expect(
+        CallLayoutPlanner.tiles(callWith([5])),
+        isNot(contains(const CallTile.localVideoShare())),
+      );
+    });
+
+    test('a pin on our shared video lapses once it stops', () {
+      const pin = CallTile.localVideoShare();
+      expect(
+        CallLayoutPlanner.mainTile(
+          callWith([5], isVideoSharing: true, pinned: pin),
+        ),
+        pin,
+      );
+      expect(
+        CallLayoutPlanner.mainTile(callWith([5], pinned: pin)),
+        const CallTile.remote(5),
+      );
+    });
+
+    test('PiP never shows our own shared video', () {
+      expect(
+        CallLayoutPlanner.pipTile(
+          callWith(
+            [5],
+            isVideoSharing: true,
+            pinned: const CallTile.localVideoShare(),
+          ),
+        ),
+        const CallTile.remote(5),
+      );
+    });
+
+    test('crowded grid: a shared video keeps full quality', () {
+      expect(
+        CallLayoutPlanner.highQualityUids(
+          callWith([1, 2, 3, 8], videos: {8: 1}),
+        ),
+        {8},
+      );
+    });
   });
 }

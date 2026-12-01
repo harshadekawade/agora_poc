@@ -55,7 +55,13 @@ abstract interface class CallEngine {
 abstract interface class MediaEffects {
   Future<bool> isBackgroundBlurSupported();
 
-  Future<void> setVideoQuality(VideoQuality quality);
+  /// [isMotionCaptured]: someone analyses our movement, so send more frames
+  /// a second ([motionFrameRate]) and, on a weak network, lower the
+  /// resolution before the frame rate.
+  Future<void> setVideoQuality(
+    VideoQuality quality, {
+    bool isMotionCaptured = false,
+  });
 
   /// AI noise suppression. Agora bills this as an add-on.
   Future<void> setNoiseSuppression(bool enabled);
@@ -110,6 +116,37 @@ abstract interface class CallCapture {
   Future<void> stopRecording();
 }
 
+/// Plays a video (streamed from a URL) and shares it as a separate
+/// participant ([shareUid]), so the camera keeps running and the video goes
+/// out at its own (higher) quality. Used by a doctor to show an exercise.
+///
+/// Progress arrives as [VideoShareStateChanged] and [VideoShareProgress].
+abstract interface class VideoShare {
+  bool get isSupported;
+
+  /// Joins as [shareUid] and plays [url] (https MP4/HLS, or a local file)
+  /// from the start. While already sharing, switches to [url] in place, so
+  /// the others keep the same tile.
+  Future<void> start({
+    required String channelId,
+    required int shareUid,
+    required String token,
+    required String url,
+  });
+
+  /// Plays, or plays again from the start once the video has ended.
+  Future<void> play();
+
+  Future<void> pause();
+
+  Future<void> seek(Duration position);
+
+  /// Stops playing and leaves. Safe to call when nothing is shared.
+  Future<void> stop();
+
+  Future<void> renewToken(String token);
+}
+
 abstract interface class PreCallTests {
   /// Plays back what the mic hears after [delaySeconds], to check mic and
   /// speaker together.
@@ -144,6 +181,10 @@ enum VideoQuality {
   final int width;
   final int height;
   final int frameRate;
+
+  /// Frames a second while movement is tracked: 15 skips too much of a
+  /// quick exercise (67 ms between frames).
+  static const motionFrameRate = 30;
 }
 
 enum CallConnectionState {
@@ -162,6 +203,10 @@ enum RemoteVideoStatus { connecting, on, off, frozen }
 enum ScreenShareStatus { active, stopped, failed }
 
 enum RecordingStatus { recording, stopped, failed }
+
+/// [opening]: loading the video. [ended]: played to the end; the last frame
+/// stays on the others' screens until it is played again or stopped.
+enum VideoShareStatus { opening, playing, paused, ended, stopped, failed }
 
 sealed class CallEvent {
   const CallEvent();
@@ -308,6 +353,21 @@ final class ScreenShareStateChanged extends CallEvent {
   const ScreenShareStateChanged({required this.status, this.detail});
   final ScreenShareStatus status;
   final String? detail;
+}
+
+final class VideoShareStateChanged extends CallEvent {
+  const VideoShareStateChanged({required this.status, this.detail});
+  final VideoShareStatus status;
+
+  /// The vendor's reason, for the log only.
+  final String? detail;
+}
+
+/// About once a second while the shared video plays.
+final class VideoShareProgress extends CallEvent {
+  const VideoShareProgress({required this.position, required this.duration});
+  final Duration position;
+  final Duration duration;
 }
 
 /// Quick first verdict of the pre-call network test (~2 s).

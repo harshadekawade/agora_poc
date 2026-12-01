@@ -23,3 +23,29 @@ abstract interface class PoseDetector {
 /// Makes a detector for [processor] (Factory), so the caller can fall back
 /// from GPU to CPU on phones whose GPU cannot run the model.
 typedef PoseDetectorFactory = PoseDetector Function(PoseProcessor processor);
+
+/// Opens a detector on [preferred], falling back to the CPU when that
+/// processor cannot run the model on this phone. [onFailed] hears about
+/// each processor that failed; if none works, the last error is rethrown.
+Future<(PoseDetector, PoseProcessor)> openPoseDetector(
+  PoseDetectorFactory factory,
+  PoseProcessor preferred, {
+  required void Function(PoseProcessor processor, Object error) onFailed,
+}) async {
+  final order = [
+    preferred,
+    if (preferred != PoseProcessor.cpu) PoseProcessor.cpu,
+  ];
+  Object? lastError;
+  for (final processor in order) {
+    final detector = factory(processor);
+    try {
+      await detector.open();
+      return (detector, processor);
+    } catch (error) {
+      lastError = error;
+      onFailed(processor, error);
+    }
+  }
+  throw lastError ?? StateError('No pose processor to try');
+}

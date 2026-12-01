@@ -5,9 +5,10 @@ import 'package:agora_poc/features/call/domain/call_message.dart';
 import 'package:agora_poc/features/call/domain/call_session.dart';
 import 'package:agora_poc/features/call/domain/pip_service.dart';
 import 'package:agora_poc/features/call/domain/token_provider.dart';
+import 'package:agora_poc/features/call/presentation/controllers/call_controller.dart';
+import 'package:agora_poc/features/call/presentation/layout/call_layout_planner.dart';
 import 'package:agora_poc/features/call/presentation/providers/call_providers.dart';
 import 'package:agora_poc/features/call/presentation/state/call_state.dart';
-import 'package:agora_poc/features/call/presentation/state/call_tile.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -162,7 +163,9 @@ void main() {
         );
       await settle();
 
-      expect(state().screenShareOwners, {6: 5});
+      expect(state().shares, {
+        6: const SharedStream(ownerUid: 5, kind: ShareKind.screen),
+      });
       expect(state().people.map((p) => p.uid), [5]);
     });
 
@@ -407,6 +410,235 @@ void main() {
     });
   });
 
+  group('our video share', () {
+    final restoredQuality = 'videoQuality:${VideoQuality.standard.name}';
+
+    Future<void> ourShare(VideoShareStatus status) async {
+      h.engine.emit(VideoShareStateChanged(status: status));
+      await settle();
+    }
+
+    test('sharing announces the video uid and lowers the camera', () async {
+      await joinCall();
+      await ourShare(VideoShareStatus.opening);
+
+      expect(state().isVideoSharing, isTrue);
+      expect(
+        h.messaging.sent.whereType<PresenceMessage>().last.videoShareUid,
+        myVideoShareUid,
+      );
+      expect(h.engine.calls, contains('videoQuality:low'));
+    });
+
+    test('paused or ended is still shared; stopped ends it', () async {
+      await joinCall();
+      await ourShare(VideoShareStatus.playing);
+      await ourShare(VideoShareStatus.paused);
+      await ourShare(VideoShareStatus.ended);
+      expect(state().isVideoSharing, isTrue);
+
+      h.engine.calls.clear();
+      await ourShare(VideoShareStatus.stopped);
+
+      expect(state().isVideoSharing, isFalse);
+      expect(
+        h.messaging.sent.whereType<PresenceMessage>().last.videoShareUid,
+        isNull,
+      );
+      expect(h.engine.calls, contains(restoredQuality));
+    });
+
+    test('the camera stays low while a screen is still shared', () async {
+      await joinCall();
+      h.engine.emit(
+        const ScreenShareStateChanged(status: ScreenShareStatus.active),
+      );
+      await ourShare(VideoShareStatus.playing);
+      h.engine.calls.clear();
+
+      await ourShare(VideoShareStatus.stopped);
+
+      expect(h.engine.calls.where((c) => c.startsWith('videoQuality')), []);
+    });
+
+    test('a video that fails is cleaned up', () async {
+      await joinCall();
+      await ourShare(VideoShareStatus.opening);
+      await ourShare(VideoShareStatus.failed);
+
+      expect(h.videoShare.calls, contains('stop'));
+      expect(state().isVideoSharing, isFalse);
+    });
+
+    test('leaving stops the video share', () async {
+      await joinCall();
+      await h.container.read(callControllerProvider.notifier).leave();
+
+      expect(h.videoShare.calls, contains('stop'));
+    });
+
+    test('expiring video token renews the video connection', () async {
+      await joinCall();
+      h.engine.emit(const TokenWillExpire(localUid: myVideoShareUid));
+      await settle();
+
+      expect(h.tokens.requests.last, 'room:$myVideoShareUid');
+      expect(h.videoShare.calls, contains('renew:token-2'));
+      expect(state().isTokenExpiring, isFalse);
+    });
+
+    test('stopping a screen share brings the camera back up', () async {
+      await joinCall();
+      h.engine.emit(
+        const ScreenShareStateChanged(status: ScreenShareStatus.active),
+      );
+      await settle();
+      h.engine.calls.clear();
+
+      await h.container
+          .read(callControllerProvider.notifier)
+          .toggleScreenShare();
+
+      expect(state().isScreenSharing, isFalse);
+      expect(h.engine.calls, contains(restoredQuality));
+    });
+  });
+
+  group('someone else shares a video', () {
+    const doctorUid = 5;
+    const videoUid = 8;
+
+    PresenceMessage presence({int? video}) => PresenceMessage(
+      name: 'Dr Rao',
+      role: ParticipantRole.host,
+      isHandRaised: false,
+      videoShareUid: video,
+    );
+
+    Future<void> doctorShares() async {
+      h.engine
+        ..emit(const RemoteUserJoined(doctorUid))
+        ..emit(const RemoteUserJoined(videoUid))
+        ..emitMessage(doctorUid, presence(video: videoUid));
+      await settle();
+    }
+
+    test('a doctor can track the shared video (testing on a clip)', () async {
+      await joinCall(session: testSession(role: ParticipantRole.host));
+      await doctorShares();
+
+      h.container.read(callControllerProvider.notifier).trackMovement(videoUid);
+      await settle();
+
+      expect(state().trackedUid, videoUid);
+      expect(state().remoteVideoShareUids, [videoUid]);
+    });
+
+    test('a screen share cannot be tracked', () async {
+      await joinCall(session: testSession(role: ParticipantRole.host));
+      const screenUid = 9;
+      h.engine
+        ..emit(const RemoteUserJoined(doctorUid))
+        ..emit(const RemoteUserJoined(screenUid))
+        ..emitMessage(
+          doctorUid,
+          const PresenceMessage(
+            name: 'Dr Rao',
+            role: ParticipantRole.host,
+            isHandRaised: false,
+            screenShareUid: screenUid,
+          ),
+        );
+      await settle();
+
+      h.container
+          .read(callControllerProvider.notifier)
+          .trackMovement(screenUid);
+      await settle();
+
+      expect(state().trackedUid, isNull);
+    });
+
+    test('their video uid is a shared video, not a person', () async {
+      await joinCall();
+      await doctorShares();
+
+      expect(state().shares, {
+        videoUid: const SharedStream(
+          ownerUid: doctorUid,
+          kind: ShareKind.video,
+        ),
+      });
+      expect(state().people.map((p) => p.uid), [doctorUid]);
+    });
+
+    test('it becomes the big tile, even over a tile we pinned', () async {
+      await joinCall();
+      h.engine.emit(const RemoteUserJoined(doctorUid));
+      await settle();
+      h.container
+          .read(callControllerProvider.notifier)
+          .togglePin(const CallTile.localCamera());
+
+      await doctorShares();
+
+      expect(state().pinnedTile, isNull);
+      expect(state().layout, CallLayout.speaker);
+      expect(
+        CallLayoutPlanner.mainTile(state()),
+        const CallTile.remote(videoUid),
+      );
+    });
+
+    test('the patient can still focus something else meanwhile', () async {
+      await joinCall();
+      await doctorShares();
+      h.container
+          .read(callControllerProvider.notifier)
+          .togglePin(const CallTile.localCamera());
+
+      // The doctor's regular re-announcement must not take the focus back.
+      h.engine.emitMessage(doctorUid, presence(video: videoUid));
+      await settle();
+
+      expect(state().pinnedTile, const CallTile.localCamera());
+    });
+
+    test('when the video stops, grid view comes back', () async {
+      await joinCall();
+      await doctorShares();
+
+      h.engine.emitMessage(doctorUid, presence());
+      await settle();
+
+      expect(state().shares, isEmpty);
+      expect(state().layout, CallLayout.grid);
+    });
+
+    test('a pin it replaced does not keep speaker view after it', () async {
+      await joinCall();
+      h.engine.emit(const RemoteUserJoined(doctorUid));
+      await settle();
+      h.container
+          .read(callControllerProvider.notifier)
+          .togglePin(const CallTile.remote(doctorUid));
+      await doctorShares();
+
+      h.engine.emitMessage(doctorUid, presence());
+      await settle();
+
+      expect(state().pinnedTile, isNull);
+      expect(state().layout, CallLayout.grid);
+    });
+
+    test('the video is received at full quality', () async {
+      await joinCall();
+      await doctorShares();
+
+      expect(h.engine.calls, contains('quality:$videoUid:high'));
+    });
+  });
+
   group('controls, layout and PiP', () {
     test('mic, camera and earpiece go through the engine', () async {
       await joinCall();
@@ -453,18 +685,47 @@ void main() {
       expect(state().isFrontCamera, isFalse);
     });
 
-    test('pinning switches to speaker view; unpinning clears it', () async {
+    test(
+      'pinning switches to speaker view; unpinning returns to grid',
+      () async {
+        await joinCall();
+        h.engine.emit(const RemoteUserJoined(5));
+        await settle();
+        final controller = h.container.read(callControllerProvider.notifier);
+
+        controller.togglePin(const CallTile.remote(5));
+        expect(state().pinnedTile, const CallTile.remote(5));
+        expect(state().layout, CallLayout.speaker);
+
+        controller.togglePin(const CallTile.remote(5));
+        expect(state().pinnedTile, isNull);
+        expect(state().layout, CallLayout.grid);
+      },
+    );
+
+    test('pinned from speaker view, unpinning stays in speaker', () async {
       await joinCall();
       h.engine.emit(const RemoteUserJoined(5));
       await settle();
-      final controller = h.container.read(callControllerProvider.notifier);
+      h.container.read(callControllerProvider.notifier)
+        ..setLayout(CallLayout.speaker)
+        ..togglePin(const CallTile.remote(5))
+        ..togglePin(const CallTile.remote(5));
 
-      controller.togglePin(const CallTile.remote(5));
-      expect(state().pinnedTile, const CallTile.remote(5));
       expect(state().layout, CallLayout.speaker);
+    });
 
-      controller.togglePin(const CallTile.remote(5));
-      expect(state().pinnedTile, isNull);
+    test('a layout picked while pinned is kept on unpin', () async {
+      await joinCall();
+      h.engine.emit(const RemoteUserJoined(5));
+      await settle();
+      h.container.read(callControllerProvider.notifier)
+        ..togglePin(const CallTile.remote(5))
+        ..setLayout(CallLayout.grid)
+        ..setLayout(CallLayout.speaker)
+        ..togglePin(const CallTile.remote(5));
+
+      expect(state().layout, CallLayout.speaker);
     });
 
     test(
@@ -481,6 +742,10 @@ void main() {
 
         controller.togglePin(const CallTile.remote(5));
         expect(state().pinnedTile, const CallTile.remote(5));
+
+        // Moving the focus keeps the layout to go back to.
+        controller.togglePin(const CallTile.remote(5));
+        expect(state().layout, CallLayout.grid);
       },
     );
 
@@ -495,6 +760,7 @@ void main() {
       h.engine.emit(const RemoteUserLeft(uid: 5, reason: 'quit'));
       await settle();
       expect(state().pinnedTile, isNull);
+      expect(state().layout, CallLayout.grid);
     });
 
     test('app going inactive enters PiP, resuming exits', () async {
@@ -889,5 +1155,165 @@ void main() {
 
       expect(state().pendingMuteRequestFromUid, doctor);
     });
+  });
+
+  group('movement tracking', () {
+    const patientUid = 5;
+    const doctorUid = 7;
+
+    CallController call() => h.container.read(callControllerProvider.notifier);
+
+    Future<void> patientJoins() async {
+      h.engine
+        ..emit(const RemoteUserJoined(patientUid))
+        ..emitMessage(
+          patientUid,
+          const PresenceMessage(
+            name: 'Asha',
+            role: ParticipantRole.guest,
+            isHandRaised: false,
+          ),
+        );
+      await settle();
+    }
+
+    PresenceMessage doctorPresence({int? tracking}) => PresenceMessage(
+      name: 'Dr Rao',
+      role: ParticipantRole.host,
+      isHandRaised: false,
+      trackedUid: tracking,
+    );
+
+    test('the doctor tracks a patient: shown big, full quality, '
+        'announced', () async {
+      await joinCall(session: testSession(role: ParticipantRole.host));
+      await patientJoins();
+      h.engine.calls.clear();
+
+      call().trackMovement(patientUid);
+      await settle();
+
+      expect(state().trackedUid, patientUid);
+      expect(state().pinnedTile, const CallTile.remote(patientUid));
+      expect(CallLayoutPlanner.highQualityUids(state()), {patientUid});
+      final presence = h.messaging.sent.whereType<PresenceMessage>().last;
+      expect(presence.trackedUid, patientUid);
+    });
+
+    test('the tracked person keeps full quality as a grid thumbnail', () {
+      const others = [21, 22, 23, 24, 25];
+      final crowded = CallState(
+        status: CallStatus.inCall,
+        session: testSession(role: ParticipantRole.host),
+        participants: {
+          for (final uid in [patientUid, ...others]) uid: Participant(uid: uid),
+        },
+        trackedUid: patientUid,
+      );
+
+      expect(CallLayoutPlanner.highQualityUids(crowded), {patientUid});
+    });
+
+    test(
+      'stopping tells the others; the patient is no longer tracked',
+      () async {
+        await joinCall(session: testSession(role: ParticipantRole.host));
+        await patientJoins();
+        call().trackMovement(patientUid);
+        await settle();
+
+        call().trackMovement(null);
+        await settle();
+
+        expect(state().trackedUid, isNull);
+        final presence = h.messaging.sent.whereType<PresenceMessage>().last;
+        expect(presence.trackedUid, isNull);
+      },
+    );
+
+    test('a patient cannot track anyone', () async {
+      await joinCall();
+      await patientJoins();
+
+      call().trackMovement(patientUid);
+
+      expect(state().trackedUid, isNull);
+    });
+
+    test('only people who are in the call can be tracked', () async {
+      await joinCall(session: testSession(role: ParticipantRole.host));
+
+      call().trackMovement(patientUid);
+
+      expect(state().trackedUid, isNull);
+    });
+
+    test('tracking stops when the tracked person leaves', () async {
+      await joinCall(session: testSession(role: ParticipantRole.host));
+      await patientJoins();
+      call().trackMovement(patientUid);
+      await settle();
+
+      h.engine.emit(const RemoteUserLeft(uid: patientUid, reason: 'quit'));
+      await settle();
+
+      expect(state().trackedUid, isNull);
+      expect(
+        h.messaging.sent.whereType<PresenceMessage>().last.trackedUid,
+        isNull,
+      );
+    });
+
+    test('a tracked patient sees who tracks them and sends smoother '
+        'video until it stops', () async {
+      await joinCall();
+      h.engine.emit(const RemoteUserJoined(doctorUid));
+
+      h.engine.emitMessage(doctorUid, doctorPresence(tracking: myUid));
+      await settle();
+      expect(state().trackingHost?.uid, doctorUid);
+      expect(h.engine.calls.last, 'videoQuality:standard:motion');
+
+      h.engine.emitMessage(doctorUid, doctorPresence());
+      await settle();
+      expect(state().trackingHost, isNull);
+      expect(h.engine.calls.last, 'videoQuality:standard');
+    });
+
+    test('a guest claiming to track us is ignored', () async {
+      await joinCall();
+      h.engine
+        ..emit(const RemoteUserJoined(patientUid))
+        ..emitMessage(
+          patientUid,
+          const PresenceMessage(
+            name: 'Other patient',
+            role: ParticipantRole.guest,
+            isHandRaised: false,
+            trackedUid: myUid,
+          ),
+        );
+      await settle();
+
+      expect(state().trackingHost, isNull);
+      expect(state().isMotionCaptured, isFalse);
+    });
+
+    test(
+      'tracked while sharing: Low, but still at the motion frame rate',
+      () async {
+        await joinCall();
+        h.engine.emit(const RemoteUserJoined(doctorUid));
+        h.engine.emitMessage(doctorUid, doctorPresence(tracking: myUid));
+        await settle();
+
+        h.engine.emit(
+          const ScreenShareStateChanged(status: ScreenShareStatus.active),
+        );
+        await settle();
+
+        expect(h.engine.calls.last, 'videoQuality:low:motion');
+      },
+    );
   });
 }

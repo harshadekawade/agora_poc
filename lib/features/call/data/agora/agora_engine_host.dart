@@ -54,18 +54,38 @@ class AgoraEngineHost {
   /// Our screen-share identity while sharing, else null.
   int? get screenShareUid => _activeScreenUid;
 
-  int? _activeScreenUid;
+  /// Our video-share identity while sharing a video, else null.
+  int? get videoShareUid => _activeVideoUid;
 
-  /// Every screen uid used this call. Agora reports the screen connection's
-  /// leave events *after* sharing stops, so they must still be recognised.
-  final Set<int> _ownScreenUids = {};
+  int? _activeScreenUid;
+  int? _activeVideoUid;
+
+  /// Every share uid (screen or video) used this call. Agora reports a share
+  /// connection's leave events *after* sharing stops, so they must still be
+  /// recognised.
+  final Set<int> _ownShareUids = {};
 
   void startedScreenShare(int uid) {
     _activeScreenUid = uid;
-    _ownScreenUids.add(uid);
+    _ownShareUids.add(uid);
   }
 
   void stoppedScreenShare() => _activeScreenUid = null;
+
+  void startedVideoShare(int uid) {
+    _activeVideoUid = uid;
+    _ownShareUids.add(uid);
+  }
+
+  void stoppedVideoShare() => _activeVideoUid = null;
+
+  /// The player behind video sharing, so our own view can show it. Created
+  /// on the first share and kept for the engine's lifetime.
+  MediaPlayerController? videoSharePlayer;
+
+  /// The pose test lab's clip player, so its view can show it. Created on
+  /// the first test and kept for the engine's lifetime.
+  MediaPlayerController? testClipPlayer;
 
   Stream<CallEvent> get events => _events.stream;
 
@@ -88,6 +108,11 @@ class AgoraEngineHost {
     engine.registerEventHandler(handler);
     await engine.setClientRole(role: ClientRoleType.clientRoleBroadcaster);
     await engine.enableVideo();
+    // A consult is one doctor and one patient: Agora then tunes for lower
+    // delay and smoother video on mid-range phones.
+    await engine.setVideoScenario(
+      VideoApplicationScenarioType.applicationScenario1v1,
+    );
     // A video consult is held at arm's length, so default to the loudspeaker.
     await engine.setDefaultAudioRouteToSpeakerphone(true);
     await engine.enableAudioVolumeIndication(
@@ -123,32 +148,33 @@ class AgoraEngineHost {
     ConnectionChangedReasonType.connectionChangedTokenExpired,
   };
 
-  bool _isScreenConnection(RtcConnection connection) =>
-      _ownScreenUids.contains(connection.localUid);
+  bool _isShareConnection(RtcConnection connection) =>
+      _ownShareUids.contains(connection.localUid);
 
-  /// Our own screen share shows up as a remote user on the camera
-  /// connection; it is handled separately, never as a participant.
-  bool _isOwnScreen(int uid) => _ownScreenUids.contains(uid);
+  /// Our own shares show up as remote users on the camera connection; they
+  /// are handled separately, never as participants.
+  bool _isOwnShare(int uid) => _ownShareUids.contains(uid);
 
   bool _ignore(RtcConnection connection, [int? remoteUid]) =>
-      _isScreenConnection(connection) ||
-      (remoteUid != null && _isOwnScreen(remoteUid));
+      _isShareConnection(connection) ||
+      (remoteUid != null && _isOwnShare(remoteUid));
 
   RtcEngineEventHandler _buildHandler() => RtcEngineEventHandler(
     onJoinChannelSuccess: (connection, elapsed) {
-      if (_isScreenConnection(connection)) return;
+      if (_isShareConnection(connection)) return;
       emit(CallJoined(localUid: connection.localUid ?? 0, elapsedMs: elapsed));
     },
     onLeaveChannel: (connection, _) {
-      if (_isScreenConnection(connection)) return;
-      _ownScreenUids.clear();
+      if (_isShareConnection(connection)) return;
+      _ownShareUids.clear();
       _activeScreenUid = null;
+      _activeVideoUid = null;
       emit(const CallLeft());
     },
     onUserJoined: (connection, uid, _) {
-      if (_isScreenConnection(connection)) return;
-      if (_isOwnScreen(uid)) {
-        // Don't download our own screen back from Agora.
+      if (_isShareConnection(connection)) return;
+      if (_isOwnShare(uid)) {
+        // Don't download our own screen or video back from Agora.
         unawaited(engine.muteRemoteVideoStream(uid: uid, mute: true));
         unawaited(engine.muteRemoteAudioStream(uid: uid, mute: true));
         return;
@@ -174,7 +200,7 @@ class AgoraEngineHost {
       emit(RemoteAudioMuted(uid: uid, muted: muted));
     },
     onConnectionStateChanged: (connection, state, reason) {
-      if (_isScreenConnection(connection)) return;
+      if (_isShareConnection(connection)) return;
       emit(
         ConnectionChanged(
           state: _mapConnection(state),
@@ -184,7 +210,7 @@ class AgoraEngineHost {
       );
     },
     onNetworkQuality: (connection, uid, tx, rx) {
-      if (_isScreenConnection(connection) || uid != localUserId) return;
+      if (_isShareConnection(connection) || uid != localUserId) return;
       emit(
         NetworkQualityChanged(
           uplink: _mapQuality(tx),
@@ -202,11 +228,11 @@ class AgoraEngineHost {
     onError: (err, msg) =>
         emit(CallErrorOccurred(code: err.name, message: msg)),
     onAudioVolumeIndication: (connection, speakers, _, _) {
-      if (_isScreenConnection(connection)) return;
+      if (_isShareConnection(connection)) return;
       emit(
         VolumesUpdated({
           for (final speaker in speakers)
-            if (!_isOwnScreen(speaker.uid ?? localUserId))
+            if (!_isOwnShare(speaker.uid ?? localUserId))
               speaker.uid ?? localUserId: speaker.volume ?? 0,
         }),
       );
@@ -216,11 +242,11 @@ class AgoraEngineHost {
       emit(ActiveSpeakerChanged(uid));
     },
     onRtcStats: (connection, stats) {
-      if (_isScreenConnection(connection)) return;
+      if (_isShareConnection(connection)) return;
       emit(CallStatsUpdated(_mapCallStats(stats)));
     },
     onLocalVideoStats: (connection, source, stats) {
-      if (_isScreenConnection(connection) || _isScreenSource(source)) return;
+      if (_isShareConnection(connection) || !_isCameraSource(source)) return;
       emit(
         LocalVideoStatsUpdated(
           LocalVideoMetrics(
@@ -247,6 +273,7 @@ class AgoraEngineHost {
             lossPercent: stats.audioLossRate ?? 0,
             jitterMs: stats.jitterBufferDelay ?? 0,
             delayMs: stats.networkTransportDelay ?? 0,
+            bitrateKbps: stats.receivedBitrate ?? 0,
           ),
         ),
       );
@@ -277,6 +304,12 @@ class AgoraEngineHost {
         emit(NetworkTestCompleted(_mapProbeResult(result))),
   );
 
+  /// Local video stats are for our camera only, not a shared screen or
+  /// video.
+  static bool _isCameraSource(VideoSourceType source) =>
+      source == VideoSourceType.videoSourceCamera ||
+      source == VideoSourceType.videoSourceCameraPrimary;
+
   static bool _isScreenSource(VideoSourceType source) =>
       source == VideoSourceType.videoSourceScreen ||
       source == VideoSourceType.videoSourceScreenPrimary;
@@ -303,7 +336,9 @@ class AgoraEngineHost {
     bitrateKbps: stats.receivedBitrate ?? 0,
     packetLossPercent: stats.packetLossRate ?? 0,
     frozenRatePercent: stats.frozenRate ?? 0,
-    delayMs: stats.delay ?? 0,
+    totalFrozenMs: stats.totalFrozenTime ?? 0,
+    // `delay` is deprecated and leaves out capture, encode and render.
+    delayMs: stats.e2eDelay ?? stats.delay ?? 0,
     isLowStream: stats.rxStreamType == VideoStreamType.videoStreamLow,
   );
 

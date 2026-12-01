@@ -10,38 +10,68 @@ class PoseSettings {
   const PoseSettings({
     this.processor = PoseProcessor.gpu,
     this.maxDetectionsPerSecond = defaultRate,
+    this.isSmoothed = true,
+    this.areAnglesShown = false,
   });
 
   /// Rates offered in the quality sheet.
-  static const rates = [1, 5, 10];
-  static const defaultRate = 10;
+  static const rates = [5, 10, 20, 30];
+
+  /// The camera's own rate while tracked: in practice "as fast as the phone
+  /// can", since one detection takes longer than a frame on most phones.
+  static const defaultRate = 30;
 
   /// GPU by default: on the SM-M055F it took the app from ~108% CPU to
   /// ~225%, against ~415% on the CPU (2026-11-28).
   final PoseProcessor processor;
   final int maxDetectionsPerSecond;
 
+  /// Smooth and predict the drawn skeleton (see PoseMotion). Off draws each
+  /// detection as it comes, for comparing on the phone.
+  final bool isSmoothed;
+
+  /// Draw the joint angles (degrees) beside the skeleton. Off by default:
+  /// the labels crowd a small tile.
+  final bool areAnglesShown;
+
   Duration get minDetectionInterval => Duration(
     microseconds: Duration.microsecondsPerSecond ~/ maxDetectionsPerSecond,
   );
 
+  /// Whether going from [other] to these settings needs the model and its
+  /// frame loop restarted (drawing changes do not).
+  bool needsRestartFrom(PoseSettings other) =>
+      other.processor != processor ||
+      other.maxDetectionsPerSecond != maxDetectionsPerSecond;
+
   PoseSettings copyWith({
     PoseProcessor? processor,
     int? maxDetectionsPerSecond,
+    bool? isSmoothed,
+    bool? areAnglesShown,
   }) => PoseSettings(
     processor: processor ?? this.processor,
     maxDetectionsPerSecond:
         maxDetectionsPerSecond ?? this.maxDetectionsPerSecond,
+    isSmoothed: isSmoothed ?? this.isSmoothed,
+    areAnglesShown: areAnglesShown ?? this.areAnglesShown,
   );
 
   @override
   bool operator ==(Object other) =>
       other is PoseSettings &&
       other.processor == processor &&
-      other.maxDetectionsPerSecond == maxDetectionsPerSecond;
+      other.maxDetectionsPerSecond == maxDetectionsPerSecond &&
+      other.isSmoothed == isSmoothed &&
+      other.areAnglesShown == areAnglesShown;
 
   @override
-  int get hashCode => Object.hash(processor, maxDetectionsPerSecond);
+  int get hashCode => Object.hash(
+    processor,
+    maxDetectionsPerSecond,
+    isSmoothed,
+    areAnglesShown,
+  );
 }
 
 class PoseSettingsController extends Notifier<PoseSettings> {
@@ -55,4 +85,10 @@ class PoseSettingsController extends Notifier<PoseSettings> {
     if (rate <= 0) throw ArgumentError.value(rate, 'rate', 'must be > 0');
     state = state.copyWith(maxDetectionsPerSecond: rate);
   }
+
+  void setSmoothed(bool isSmoothed) =>
+      state = state.copyWith(isSmoothed: isSmoothed);
+
+  void setAnglesShown(bool areAnglesShown) =>
+      state = state.copyWith(areAnglesShown: areAnglesShown);
 }

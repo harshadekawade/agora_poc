@@ -52,12 +52,7 @@ class CallVideoArea extends ConsumerWidget {
         bottomInset: overlayBottomInset,
         onTileTap: pin,
       ),
-      _ => _GridView(
-        state: state,
-        tiles: tiles,
-        isWide: isWide,
-        onTileTap: pin,
-      ),
+      _ => _GridView(state: state, isWide: isWide, onTileTap: pin),
     };
   }
 }
@@ -167,7 +162,6 @@ class _OneToOneView extends StatelessWidget {
 class _GridView extends StatelessWidget {
   const _GridView({
     required this.state,
-    required this.tiles,
     required this.isWide,
     required this.onTileTap,
   });
@@ -176,13 +170,12 @@ class _GridView extends StatelessWidget {
   static const _compactAbove = 4;
 
   final CallState state;
-  final List<CallTile> tiles;
   final bool isWide;
   final ValueChanged<CallTile> onTileTap;
 
   @override
   Widget build(BuildContext context) {
-    final visible = tiles.take(CallLayoutPlanner.maxGridTiles).toList();
+    final visible = CallLayoutPlanner.gridTiles(state);
     final shape = CallLayoutPlanner.gridShape(visible.length, isWide: isWide);
     final rows = <List<CallTile>>[
       for (var start = 0; start < visible.length; start += shape.columns)

@@ -43,6 +43,7 @@ class MediaPipePoseResult {
     required this.imageHeight,
     required this.inferenceMs,
     required this.landmarks,
+    this.convertMs = 0,
   });
 
   static const landmarkCount = 33;
@@ -55,6 +56,9 @@ class MediaPipePoseResult {
 
   /// Time spent converting the frame and running the model, natively.
   final int inferenceMs;
+
+  /// The part of [inferenceMs] spent converting the frame.
+  final int convertMs;
 
   /// 33 × (x, y, z, visibility), or null when no body was found.
   final Float32List? landmarks;
@@ -71,9 +75,11 @@ class MediaPipePose {
   final int _handle;
   bool _isClosed = false;
 
-  /// Only Android is wired up so far (see README).
+  /// Android and iOS (see README for the iOS setup).
   static bool get isSupported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Loads the model. Throws [UnsupportedError] where [isSupported] is
   /// false, and [PlatformException] if the model cannot be created.
@@ -82,7 +88,7 @@ class MediaPipePose {
     double minConfidence = 0.5,
   }) async {
     if (!isSupported) {
-      throw UnsupportedError('MediaPipe pose is Android-only for now');
+      throw UnsupportedError('MediaPipe pose runs on Android and iOS only');
     }
     final handle = await _channel.invokeMethod<int>('open', {
       'modelAsset': _modelAsset,
@@ -118,6 +124,7 @@ class MediaPipePose {
       imageWidth: reply['imageWidth']! as int,
       imageHeight: reply['imageHeight']! as int,
       inferenceMs: reply['inferenceMs']! as int,
+      convertMs: reply['convertMs'] as int? ?? 0,
       landmarks: reply['landmarks'] as Float32List?,
     );
   }
@@ -126,5 +133,89 @@ class MediaPipePose {
     if (_isClosed) return;
     _isClosed = true;
     await _channel.invokeMethod<void>('close', {'handle': _handle});
+  }
+}
+
+/// One frame of a video analysed by [MediaPipeVideoAnalysis].
+@immutable
+class MediaPipeVideoFrame {
+  const MediaPipeVideoFrame({
+    required this.timeMs,
+    required this.imageWidth,
+    required this.imageHeight,
+    required this.landmarks,
+  });
+
+  /// Position of the frame in the video.
+  final int timeMs;
+  final int imageWidth;
+  final int imageHeight;
+
+  /// 33 × (x, y, z, visibility), or null when no body was found.
+  final Float32List? landmarks;
+}
+
+/// Every frame of a local video file, analysed one by one (slow; for a
+/// reference to score live tracking against). Uses its own model instance.
+class MediaPipeVideoAnalysis {
+  MediaPipeVideoAnalysis._(this._handle, this.frameCount, this.durationMs);
+
+  static const _channel = MethodChannel('qispine/mediapipe_pose');
+
+  final int _handle;
+  final int frameCount;
+  final int durationMs;
+  bool _isClosed = false;
+
+  /// Opens [path] (a local video file). Throws [UnsupportedError] where
+  /// [MediaPipePose.isSupported] is false.
+  static Future<MediaPipeVideoAnalysis> open(
+    String path, {
+    MediaPipeDelegate delegate = MediaPipeDelegate.cpu,
+    double minConfidence = 0.5,
+  }) async {
+    if (!MediaPipePose.isSupported) {
+      throw UnsupportedError('MediaPipe pose runs on Android and iOS only');
+    }
+    final reply = await _channel.invokeMapMethod<String, Object?>('openVideo', {
+      'path': path,
+      'modelAsset': MediaPipePose._modelAsset,
+      'delegate': delegate.name,
+      'minConfidence': minConfidence,
+    });
+    if (reply == null) {
+      throw PlatformException(code: 'open-video-failed', message: 'No reply');
+    }
+    return MediaPipeVideoAnalysis._(
+      reply['handle']! as int,
+      reply['frameCount']! as int,
+      reply['durationMs']! as int,
+    );
+  }
+
+  /// Analyses frames [start] to [start] + [count] (fewer at the end).
+  Future<List<MediaPipeVideoFrame>> analyse(int start, int count) async {
+    if (_isClosed) throw StateError('MediaPipeVideoAnalysis is closed');
+    final reply = await _channel.invokeListMethod<Object?>('analyseFrames', {
+      'handle': _handle,
+      'start': start,
+      'count': count,
+    });
+    return [
+      for (final row in reply ?? const <Object?>[])
+        if (row is Map)
+          MediaPipeVideoFrame(
+            timeMs: row['timeMs']! as int,
+            imageWidth: row['imageWidth']! as int,
+            imageHeight: row['imageHeight']! as int,
+            landmarks: row['landmarks'] as Float32List?,
+          ),
+    ];
+  }
+
+  Future<void> close() async {
+    if (_isClosed) return;
+    _isClosed = true;
+    await _channel.invokeMethod<void>('closeVideo', {'handle': _handle});
   }
 }

@@ -6,7 +6,8 @@ import '../../domain/pose_detector.dart';
 import '../controllers/pose_settings_controller.dart';
 import '../providers/pose_providers.dart';
 
-/// GPU/CPU and rate knobs for testing pose tracking on different phones.
+/// GPU/CPU, rate and smoothing knobs for testing pose tracking on different
+/// phones.
 /// Hidden where pose tracking is not supported.
 class PoseSettingsSection extends ConsumerWidget {
   const PoseSettingsSection({super.key});
@@ -56,6 +57,16 @@ class PoseSettingsSection extends ConsumerWidget {
                 selected: {settings.maxDetectionsPerSecond},
                 onSelectionChanged: (selection) =>
                     controller.setMaxDetectionsPerSecond(selection.single),
+              ),
+              FilterChip(
+                label: const Text(PocStrings.poseSmoothed),
+                selected: settings.isSmoothed,
+                onSelected: controller.setSmoothed,
+              ),
+              FilterChip(
+                label: const Text(PocStrings.poseAnglesShown),
+                selected: settings.areAnglesShown,
+                onSelected: controller.setAnglesShown,
               ),
             ],
           ),

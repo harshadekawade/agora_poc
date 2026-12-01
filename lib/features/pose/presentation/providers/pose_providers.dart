@@ -7,7 +7,15 @@ import '../controllers/pose_settings_controller.dart';
 import '../controllers/pose_tracking_controller.dart';
 import '../controllers/pose_tracking_state.dart';
 import '../controllers/remote_pose_controller.dart';
+import '../controllers/tracked_pose_controller.dart';
 import '../../domain/body_pose.dart';
+
+/// The one timeline all pose times are on (see [TimedPose]). Overridden in
+/// tests.
+final poseClockProvider = Provider<PoseClock>((ref) {
+  final watch = Stopwatch()..start();
+  return () => watch.elapsed;
+});
 
 final poseDetectorFactoryProvider = Provider<PoseDetectorFactory>(
   (ref) =>
@@ -19,8 +27,8 @@ final poseDetectorFactoryProvider = Provider<PoseDetectorFactory>(
       ),
 );
 
-/// Whether this platform can run pose tracking at all (Android only, for
-/// now), without loading a model.
+/// Whether this platform can run pose tracking at all (Android and iOS),
+/// without loading a model.
 final isPoseSupportedProvider = Provider<bool>(
   (ref) =>
       ref.watch(poseDetectorFactoryProvider)(PoseProcessor.cpu).isSupported,
@@ -36,22 +44,31 @@ final poseTrackingControllerProvider =
       PoseTrackingController.new,
     );
 
+/// Doctor side: the pose of the person whose movement we track, found in
+/// their video on this phone.
+final trackedPoseProvider =
+    NotifierProvider<TrackedPoseController, PoseTrackingState>(
+      TrackedPoseController.new,
+    );
+
 /// Other participants' latest poses (uid → pose), for drawing over their
 /// video.
 final remotePoseProvider =
-    NotifierProvider<RemotePoseController, Map<int, BodyPose>>(
+    NotifierProvider<RemotePoseController, Map<int, TimedPose>>(
       RemotePoseController.new,
     );
 
 /// A remote pose not refreshed within this is hidden (the sender sends up
-/// to 5 a second, so this allows a few lost messages). Overridden in tests.
+/// to 8 a second, so this allows several lost messages). Overridden in
+/// tests.
 final remotePoseStaleAfterProvider = Provider<Duration>(
   (ref) => const Duration(milliseconds: 1500),
 );
 
-/// How often our pose is sent to the others: often enough to look live,
-/// well inside Agora's data-stream budget (6 KB/s per user, with chat and
-/// presence sharing it). Overridden in tests.
+/// How often our pose is sent to the others. Each message is about 0.5 KB,
+/// so 8 a second is about 4 KB/s: inside Agora's data-stream budget (6 KB/s
+/// per user, shared with chat and presence). The receiver predicts between
+/// messages, so more would cost budget for little gain. Overridden in tests.
 final poseSendIntervalProvider = Provider<Duration>(
-  (ref) => const Duration(milliseconds: 200),
+  (ref) => const Duration(milliseconds: 125),
 );

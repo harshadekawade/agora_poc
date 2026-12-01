@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-/// One raw frame from our own camera, in I420 (YUV 4:2:0, three planes).
+/// One raw video frame, in I420 (YUV 4:2:0, three planes): from our own
+/// camera, or from someone else's video as it arrives.
 /// Vendor-neutral, so features like pose tracking never import Agora.
 @immutable
 class CameraFrame {
@@ -35,6 +36,17 @@ class CameraFrame {
 /// camera, so nothing else can open it).
 abstract interface class CameraFrameSource {
   /// Listening starts delivery; cancelling stops it. Frames arrive at the
-  /// camera's rate, so listeners should drop what they cannot keep up with.
+  /// camera's rate.
+  ///
+  /// Pausing the subscription stops the frames at their source (nothing is
+  /// copied or buffered meanwhile), so a slow reader should pause between
+  /// the frames it uses rather than drop the rest.
   Stream<CameraFrame> frames();
+}
+
+/// Frames of another participant's video, as decoded on this phone: the
+/// picture we see, so anything computed from it lines up with it.
+abstract interface class RemoteVideoFrameSource {
+  /// Same contract as [CameraFrameSource.frames], for [uid]'s video.
+  Stream<CameraFrame> framesOf(int uid);
 }

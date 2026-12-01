@@ -20,6 +20,25 @@ enum CallFailure {
 
 enum CallLayout { grid, speaker }
 
+enum ShareKind { screen, video }
+
+/// Something a participant shares as an extra uid: their screen, or a video
+/// file (a doctor's exercise video).
+@immutable
+class SharedStream {
+  const SharedStream({required this.ownerUid, required this.kind});
+
+  final int ownerUid;
+  final ShareKind kind;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SharedStream && other.ownerUid == ownerUid && other.kind == kind;
+
+  @override
+  int get hashCode => Object.hash(ownerUid, kind);
+}
+
 @immutable
 class Participant {
   const Participant({
@@ -30,6 +49,7 @@ class Participant {
     this.videoStatus = RemoteVideoStatus.connecting,
     this.isHandRaised = false,
     this.isFrozenNoticeVisible = false,
+    this.trackedUid,
   });
 
   final int uid;
@@ -45,6 +65,9 @@ class Participant {
   /// Frozen long enough to tell the user (see CallController).
   final bool isFrozenNoticeVisible;
 
+  /// Whose movement they track (from their presence; doctors only).
+  final int? trackedUid;
+
   Participant copyWith({
     String? name,
     ParticipantRole? role,
@@ -52,6 +75,7 @@ class Participant {
     RemoteVideoStatus? videoStatus,
     bool? isHandRaised,
     bool? isFrozenNoticeVisible,
+    ValueGetter<int?>? trackedUid,
   }) => Participant(
     uid: uid,
     name: name ?? this.name,
@@ -60,6 +84,7 @@ class Participant {
     videoStatus: videoStatus ?? this.videoStatus,
     isHandRaised: isHandRaised ?? this.isHandRaised,
     isFrozenNoticeVisible: isFrozenNoticeVisible ?? this.isFrozenNoticeVisible,
+    trackedUid: trackedUid != null ? trackedUid() : this.trackedUid,
   );
 }
 
@@ -69,7 +94,7 @@ class CallState {
     this.status = CallStatus.idle,
     this.session,
     this.participants = const {},
-    this.screenShareOwners = const {},
+    this.shares = const {},
     this.isMicMuted = false,
     this.isCameraOn = true,
     this.isFrontCamera = true,
@@ -77,6 +102,9 @@ class CallState {
     this.isSoundOff = false,
     this.isHandRaised = false,
     this.isScreenSharing = false,
+    this.isVideoSharing = false,
+    this.trackedUid,
+    this.isOwnPoseTracking = false,
     this.audioRoute,
     this.uplink = CallNetworkQuality.unknown,
     this.downlink = CallNetworkQuality.unknown,
@@ -97,11 +125,11 @@ class CallState {
   final CallSession? session;
 
   /// Everyone else in the call, in join order (map literal order is kept).
-  /// Includes other people's screen shares, which join as their own uid.
+  /// Includes other people's shares, which join as their own uid.
   final Map<int, Participant> participants;
 
-  /// Screen-share uid → the uid of the person sharing.
-  final Map<int, int> screenShareOwners;
+  /// Share uid → whose share it is, and what is shared.
+  final Map<int, SharedStream> shares;
 
   final bool isMicMuted;
   final bool isCameraOn;
@@ -114,6 +142,15 @@ class CallState {
   final bool isSoundOff;
   final bool isHandRaised;
   final bool isScreenSharing;
+
+  /// We are sharing a video file (see VideoShare).
+  final bool isVideoSharing;
+
+  /// The person whose movement we (a doctor) track on this phone.
+  final int? trackedUid;
+
+  /// We run pose tracking on our own camera.
+  final bool isOwnPoseTracking;
   final String? audioRoute;
   final CallNetworkQuality uplink;
   final CallNetworkQuality downlink;
@@ -155,16 +192,47 @@ class CallState {
       ? CallAudioOutput.speaker
       : CallAudioOutput.earpiece;
 
-  bool isScreenShare(int uid) => screenShareOwners.containsKey(uid);
+  /// Someone's shared screen or video rather than a person's camera.
+  bool isShare(int uid) => shares.containsKey(uid);
 
-  /// People only (screen shares excluded), for counts and lists.
+  bool isVideoShare(int uid) => shares[uid]?.kind == ShareKind.video;
+
+  /// We are sending a screen or a video, which shares our upload.
+  bool get isSharingAnything => isScreenSharing || isVideoSharing;
+
+  /// People only (shares excluded), for counts and lists.
   Iterable<Participant> get people =>
-      participants.values.where((p) => !isScreenShare(p.uid));
+      participants.values.where((p) => !isShare(p.uid));
+
+  /// Exercise videos others are sharing (their uids).
+  Iterable<int> get remoteVideoShareUids =>
+      shares.keys.where((uid) => isVideoShare(uid));
+
+  /// Whose movement the doctor can track: a person, or a shared exercise
+  /// video (to test tracking on a clip instead of a person).
+  bool canTrack(int uid) =>
+      people.any((person) => person.uid == uid) || isVideoShare(uid);
+
+  /// The doctor tracking our movement, if any.
+  Participant? get trackingHost {
+    final myUid = session?.localUid;
+    if (myUid == null) return null;
+    for (final person in people) {
+      if (person.role == ParticipantRole.host && person.trackedUid == myUid) {
+        return person;
+      }
+    }
+    return null;
+  }
+
+  /// Someone analyses our movement, so smooth motion matters more than
+  /// sharpness: the camera then sends more frames a second.
+  bool get isMotionCaptured => isOwnPoseTracking || trackingHost != null;
 
   CallState copyWith({
     CallStatus? status,
     Map<int, Participant>? participants,
-    Map<int, int>? screenShareOwners,
+    Map<int, SharedStream>? shares,
     bool? isMicMuted,
     bool? isCameraOn,
     bool? isFrontCamera,
@@ -172,6 +240,9 @@ class CallState {
     bool? isSoundOff,
     bool? isHandRaised,
     bool? isScreenSharing,
+    bool? isVideoSharing,
+    ValueGetter<int?>? trackedUid,
+    bool? isOwnPoseTracking,
     String? audioRoute,
     CallNetworkQuality? uplink,
     CallNetworkQuality? downlink,
@@ -191,7 +262,7 @@ class CallState {
       status: status ?? this.status,
       session: session,
       participants: participants ?? this.participants,
-      screenShareOwners: screenShareOwners ?? this.screenShareOwners,
+      shares: shares ?? this.shares,
       isMicMuted: isMicMuted ?? this.isMicMuted,
       isCameraOn: isCameraOn ?? this.isCameraOn,
       isFrontCamera: isFrontCamera ?? this.isFrontCamera,
@@ -199,6 +270,9 @@ class CallState {
       isSoundOff: isSoundOff ?? this.isSoundOff,
       isHandRaised: isHandRaised ?? this.isHandRaised,
       isScreenSharing: isScreenSharing ?? this.isScreenSharing,
+      isVideoSharing: isVideoSharing ?? this.isVideoSharing,
+      trackedUid: trackedUid != null ? trackedUid() : this.trackedUid,
+      isOwnPoseTracking: isOwnPoseTracking ?? this.isOwnPoseTracking,
       audioRoute: audioRoute ?? this.audioRoute,
       uplink: uplink ?? this.uplink,
       downlink: downlink ?? this.downlink,

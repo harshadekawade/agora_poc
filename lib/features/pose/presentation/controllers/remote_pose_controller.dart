@@ -11,15 +11,17 @@ import '../../domain/pose_message_mapper.dart';
 import '../providers/pose_providers.dart';
 
 /// Latest body pose of each other participant (uid → pose), received over
-/// the call, so their skeleton can be drawn over their video.
+/// the call, so their skeleton can be drawn over their video. Each is timed
+/// by when the sender's camera saw it (arrival minus its age), so it can be
+/// predicted to "now" like our own.
 ///
 /// A pose that stops arriving is dropped after [remotePoseStaleAfterProvider]
 /// so a frozen skeleton never lingers over live video.
-class RemotePoseController extends Notifier<Map<int, BodyPose>> {
+class RemotePoseController extends Notifier<Map<int, TimedPose>> {
   final _staleTimers = <int, Timer>{};
 
   @override
-  Map<int, BodyPose> build() {
+  Map<int, TimedPose> build() {
     final events = ref.watch(callEngineProvider).events.listen(_onEvent);
     ref.onDispose(() {
       events.cancel();
@@ -38,19 +40,22 @@ class RemotePoseController extends Notifier<Map<int, BodyPose>> {
         _remove(uid);
       case DataMessageReceived(:final fromUid):
         if (CallMessenger.read(event) case final PoseMessage message) {
-          _onPose(fromUid, PoseMessageMapper.fromMessage(message));
+          _onPose(fromUid, message);
         }
       default:
         break;
     }
   }
 
-  void _onPose(int uid, BodyPose? pose) {
+  void _onPose(int uid, PoseMessage message) {
+    final pose = PoseMessageMapper.fromMessage(message);
     if (pose == null) {
       _remove(uid);
       return;
     }
-    state = {...state, uid: pose};
+    final seenAt =
+        ref.read(poseClockProvider)() - Duration(milliseconds: message.ageMs);
+    state = {...state, uid: TimedPose(pose, seenAt)};
     _staleTimers[uid]?.cancel();
     _staleTimers[uid] = Timer(
       ref.read(remotePoseStaleAfterProvider),

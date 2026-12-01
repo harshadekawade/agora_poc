@@ -2,6 +2,7 @@ import 'package:agora_poc/features/call/domain/call_engine.dart';
 import 'package:agora_poc/features/call/domain/call_message.dart';
 import 'package:agora_poc/features/call/domain/call_metrics.dart';
 import 'package:agora_poc/features/call/domain/call_permissions.dart';
+import 'package:agora_poc/features/call/presentation/controllers/stats_controller.dart';
 import 'package:agora_poc/features/call/presentation/providers/call_providers.dart';
 import 'package:agora_poc/features/call/presentation/state/pre_call_state.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +30,44 @@ void main() {
       h.engine.emit(const VolumesUpdated({6: 90}));
       await settle();
       expect(h.container.read(speakingControllerProvider), {0: 80, 6: 90});
+    });
+  });
+
+  group('StatsController', () {
+    RemoteVideoMetrics video({int delayMs = 280}) => RemoteVideoMetrics(
+      uid: 5,
+      width: 640,
+      height: 360,
+      frameRate: 30,
+      bitrateKbps: 900,
+      packetLossPercent: 0,
+      frozenRatePercent: 3,
+      totalFrozenMs: 1200,
+      delayMs: delayMs,
+      isLowStream: false,
+    );
+
+    test('video delay and freezes are logged per person now and '
+        'then', () async {
+      h.keepAlive(statsControllerProvider);
+      for (var i = 0; i < StatsController.logEveryReports; i++) {
+        h.engine.emit(RemoteVideoStatsUpdated(video(delayMs: 200 + i)));
+      }
+      await settle();
+
+      final lines = h.container
+          .read(callLogProvider)
+          .map((entry) => entry.message)
+          .where((message) => message.startsWith('Video from'))
+          .toList();
+      expect(lines, [
+        'Video from Guest 5: 640×360 30 fps HIGH, delay 204 ms, '
+            'frozen 3% (1200 ms)',
+      ]);
+      expect(
+        h.container.read(statsControllerProvider).remoteVideo[5]?.delayMs,
+        204,
+      );
     });
   });
 

@@ -61,6 +61,11 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+  # iOS plugins through CocoaPods on every machine, whatever its Flutter
+  # version or settings: mediapipe_pose then uses Google's MediaPipe pod.
+  # Remove to switch to Swift Package Manager (see mediapipe_pose README).
+  config:
+    enable-swift-package-manager: false
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

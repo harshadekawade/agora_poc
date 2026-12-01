@@ -3,50 +3,49 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../call/domain/call_message.dart';
-import '../../../call/domain/camera_frames.dart';
+import '../../../call/presentation/controllers/call_controller.dart';
 import '../../../call/presentation/providers/call_providers.dart';
 import '../../../call/presentation/state/call_state.dart';
 import '../../domain/body_pose.dart';
+import '../../domain/pose_detection_loop.dart';
 import '../../domain/pose_detector.dart';
 import '../../domain/pose_message_mapper.dart';
 import '../providers/pose_providers.dart';
+import 'pose_rates_log.dart';
 import 'pose_settings_controller.dart';
 import 'pose_tracking_state.dart';
 
 /// Runs pose detection on our own camera during a call.
 ///
-/// The camera delivers 15–30 frames a second; the model runs on at most one
-/// frame at a time and no more often than [PoseSettings] allows. Frames that
-/// arrive meanwhile are dropped, so a slow phone gets fewer detections
-/// instead of a growing backlog.
+/// The model runs on at most one frame at a time and no more often than
+/// [PoseSettings] allows (see [PoseDetectionLoop]). While it runs, the call
+/// sends our camera at a higher frame rate, so movement looks smooth to the
+/// others.
 ///
 /// While in a call, the pose is also sent to the others (a few hundred
-/// bytes, at most every [poseSendIntervalProvider]) so they can draw our
-/// skeleton over our video.
+/// bytes, at most every [poseSendIntervalProvider]), with how old it is, so
+/// they can draw our skeleton over our video and predict it to "now".
 class PoseTrackingController extends Notifier<PoseTrackingState> {
   static const _reportInterval = Duration(seconds: 1);
 
   /// Rates go to the event log every this many reports (seconds).
   static const _logEveryReports = 5;
 
-  final _sinceLastDetection = Stopwatch();
   final _sinceLastSend = Stopwatch();
 
   /// We sent a body that the others are still drawing.
   bool _isBodyShared = false;
   bool _hasLoggedSendError = false;
-  StreamSubscription<CameraFrame>? _frames;
+  PoseDetectionLoop? _loop;
   Timer? _reportTimer;
 
   /// Held here, not re-read, so release works while the provider disposes.
   PoseDetector? _detector;
-  Duration _minInterval = Duration.zero;
-  bool _isDetecting = false;
-  int _framesThisReport = 0;
-  int _detectionsThisReport = 0;
-  int _inferenceMsThisReport = 0;
   int _reportsSinceLog = 0;
   bool _hasLoggedDetectError = false;
+
+  /// Detections since the last log line.
+  PoseLoopReport _logWindow = const PoseLoopReport();
 
   @override
   PoseTrackingState build() {
@@ -55,7 +54,8 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     });
     // New settings apply straight away: restart with them.
     ref.listen<PoseSettings>(poseSettingsProvider, (previous, next) {
-      if (previous != next && state.status == PoseTrackingStatus.on) {
+      final needsRestart = previous == null || next.needsRestartFrom(previous);
+      if (needsRestart && state.status == PoseTrackingStatus.on) {
         unawaited(_restart());
       }
     });
@@ -84,19 +84,23 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
       return;
     }
     _detector = detector;
-    _minInterval = settings.minDetectionInterval;
     _log(
       'Pose: model loaded on ${processor.name.toUpperCase()} in '
       '${openWatch.elapsedMilliseconds} ms, '
       'max ${settings.maxDetectionsPerSecond}/s',
     );
     _resetCounters();
-    _sinceLastDetection
-      ..reset()
-      ..start();
-    _frames = ref.read(cameraFrameSourceProvider).frames().listen(_onFrame);
+    _loop = PoseDetectionLoop(
+      frames: ref.read(cameraFrameSourceProvider).frames(),
+      detector: detector,
+      minInterval: settings.minDetectionInterval,
+      clock: _clock,
+      onDetection: _onDetection,
+      onError: _onDetectError,
+    );
     _reportTimer = Timer.periodic(_reportInterval, (_) => _report());
     state = state.copyWith(status: PoseTrackingStatus.on, processor: processor);
+    _callController.setOwnPoseTracking(true);
   }
 
   Future<void> stop() async {
@@ -104,39 +108,40 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     // Mark as off first, so an in-flight start() or detection backs out.
     state = const PoseTrackingState();
     _shareCleared();
+    _callController.setOwnPoseTracking(false);
     await _release();
     _log('Pose: off');
   }
 
-  /// Tries [preferred]; if the GPU cannot run the model on this phone, falls
-  /// back to the CPU. Returns null (and sets a failed state) if neither works.
+  PoseClock get _clock => ref.read(poseClockProvider);
+
+  CallController get _callController =>
+      ref.read(callControllerProvider.notifier);
+
+  /// Opens the model (GPU → CPU fallback). Returns null, with a failed
+  /// state, if neither works.
   Future<(PoseDetector, PoseProcessor)?> _openWithFallback(
     PoseProcessor preferred,
   ) async {
-    final factory = ref.read(poseDetectorFactoryProvider);
-    final order = [
-      preferred,
-      if (preferred != PoseProcessor.cpu) PoseProcessor.cpu,
-    ];
-    Object? lastError;
-    for (final processor in order) {
-      final detector = factory(processor);
-      try {
-        await detector.open();
-        return (detector, processor);
-      } catch (error) {
-        lastError = error;
-        if (!ref.mounted) return null;
-        _log('Pose: ${processor.name.toUpperCase()} failed: $error');
-      }
-    }
-    if (ref.mounted) {
-      state = PoseTrackingState(
-        status: PoseTrackingStatus.failed,
-        failureDetail: '$lastError',
+    try {
+      return await openPoseDetector(
+        ref.read(poseDetectorFactoryProvider),
+        preferred,
+        onFailed: (processor, error) {
+          if (ref.mounted) {
+            _log('Pose: ${processor.name.toUpperCase()} failed: $error');
+          }
+        },
       );
+    } catch (error) {
+      if (ref.mounted) {
+        state = PoseTrackingState(
+          status: PoseTrackingStatus.failed,
+          failureDetail: '$error',
+        );
+      }
+      return null;
     }
-    return null;
   }
 
   Future<void> _restart() async {
@@ -144,44 +149,25 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     if (ref.mounted) await start();
   }
 
-  void _onFrame(CameraFrame frame) {
-    _framesThisReport++;
-    if (_isDetecting || _sinceLastDetection.elapsed < _minInterval) return;
-    _isDetecting = true;
-    _sinceLastDetection
-      ..reset()
-      ..start();
-    unawaited(_detect(frame));
+  void _onDetection(PoseDetection detection, Duration frameAt) {
+    if (!ref.mounted || state.status != PoseTrackingStatus.on) return;
+    final pose = detection.pose;
+    final sample = pose == null ? null : TimedPose(pose, frameAt);
+    state = state.copyWith(sample: () => sample);
+    _share(sample);
   }
 
-  Future<void> _detect(CameraFrame frame) async {
-    final detector = _detector;
-    if (detector == null) {
-      _isDetecting = false;
-      return;
-    }
-    try {
-      final detection = await detector.detect(frame);
-      if (!ref.mounted || state.status != PoseTrackingStatus.on) return;
-      _detectionsThisReport++;
-      _inferenceMsThisReport += detection.inferenceMs;
-      state = state.copyWith(pose: () => detection.pose);
-      _share(detection.pose);
-    } catch (error) {
-      // Logged once per session: a bad frame repeats every 100 ms.
-      if (!_hasLoggedDetectError && ref.mounted) {
-        _hasLoggedDetectError = true;
-        _log('Pose: detection error: $error');
-      }
-    } finally {
-      _isDetecting = false;
-    }
+  void _onDetectError(Object error) {
+    // Logged once per session: a bad frame repeats every 100 ms.
+    if (_hasLoggedDetectError || !ref.mounted) return;
+    _hasLoggedDetectError = true;
+    _log('Pose: detection error: $error');
   }
 
-  /// Sends [pose] to the others, throttled; a lost body is sent at once so
-  /// their skeleton disappears with it.
-  void _share(BodyPose? pose) {
-    if (pose == null) {
+  /// Sends [sample] to the others, throttled, with its age; a lost body is
+  /// sent at once so their skeleton disappears with it.
+  void _share(TimedPose? sample) {
+    if (sample == null) {
       _shareCleared();
       return;
     }
@@ -191,7 +177,8 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
       ..reset()
       ..start();
     _isBodyShared = true;
-    _send(PoseMessageMapper.toMessage(pose));
+    final age = _clock() - sample.takenAt;
+    _send(PoseMessageMapper.toMessage(sample.pose, ageMs: age.inMilliseconds));
   }
 
   void _shareCleared() {
@@ -207,7 +194,7 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     if (!ref.read(callControllerProvider).isLive) return;
     unawaited(
       ref.read(callMessengerProvider).send(message).catchError((Object error) {
-        // Logged once per session: it would repeat 5 times a second.
+        // Logged once per session: it would repeat several times a second.
         if (_hasLoggedSendError || !ref.mounted) return;
         _hasLoggedSendError = true;
         _log('Pose: sending to others failed: $error');
@@ -216,34 +203,31 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
   }
 
   void _report() {
-    if (!ref.mounted || state.status != PoseTrackingStatus.on) return;
+    final loop = _loop;
+    if (!ref.mounted || state.status != PoseTrackingStatus.on || loop == null) {
+      return;
+    }
     final seconds = _reportInterval.inMilliseconds / 1000;
-    final detections = _detectionsThisReport;
+    final report = loop.takeReport();
     state = state.copyWith(
-      detectionsPerSecond: detections / seconds,
-      cameraFramesPerSecond: _framesThisReport / seconds,
-      averageInferenceMs: detections == 0
-          ? 0
-          : _inferenceMsThisReport / detections,
+      detectionsPerSecond: report.detections / seconds,
+      averageInferenceMs: report.averageInferenceMs,
+      averageLatencyMs: report.averageLatencyMs,
     );
-    _framesThisReport = 0;
-    _detectionsThisReport = 0;
-    _inferenceMsThisReport = 0;
+    _logWindow += report;
     if (++_reportsSinceLog < _logEveryReports) return;
+    final window = _logWindow;
     _reportsSinceLog = 0;
-    final body = state.pose == null ? 'not found' : 'found';
+    _logWindow = const PoseLoopReport();
     _log(
-      'Pose: ${state.detectionsPerSecond.toStringAsFixed(1)}/s, '
-      '${state.averageInferenceMs.round()} ms, '
-      'camera ${state.cameraFramesPerSecond.round()} fps, body $body',
+      'Pose: '
+      '${poseRatesLogLine(window, window: _reportInterval * _logEveryReports)}',
     );
   }
 
   void _resetCounters() {
-    _framesThisReport = 0;
-    _detectionsThisReport = 0;
-    _inferenceMsThisReport = 0;
     _reportsSinceLog = 0;
+    _logWindow = const PoseLoopReport();
     _hasLoggedDetectError = false;
     _hasLoggedSendError = false;
   }
@@ -251,10 +235,9 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
   Future<void> _release() async {
     _reportTimer?.cancel();
     _reportTimer = null;
-    final frames = _frames;
-    _frames = null;
-    await frames?.cancel();
-    _sinceLastDetection.stop();
+    final loop = _loop;
+    _loop = null;
+    await loop?.cancel();
     final detector = _detector;
     _detector = null;
     await detector?.close();

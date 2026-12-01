@@ -9,47 +9,51 @@ enum PoseTrackingStatus { off, starting, on, unsupported, failed }
 class PoseTrackingState {
   const PoseTrackingState({
     this.status = PoseTrackingStatus.off,
-    this.pose,
+    this.sample,
     this.detectionsPerSecond = 0,
-    this.cameraFramesPerSecond = 0,
     this.averageInferenceMs = 0,
+    this.averageLatencyMs = 0,
     this.failureDetail,
     this.processor,
   });
 
   final PoseTrackingStatus status;
 
-  /// Latest body found, or null when none is in view.
-  final BodyPose? pose;
+  /// Latest body found and when its frame arrived, or null when none is in
+  /// view. Kept as one object, so a widget can tell a new body from a
+  /// state change that left it alone.
+  final TimedPose? sample;
 
   /// How often the model actually ran over the last second.
   final double detectionsPerSecond;
 
-  /// How many camera frames arrived over the last second (most are skipped
-  /// on purpose; see PoseTrackingController).
-  final double cameraFramesPerSecond;
   final double averageInferenceMs;
+
+  /// From a frame arriving to its points being ready, over the last second.
+  final double averageLatencyMs;
   final String? failureDetail;
 
   /// Where the model is running (after any GPU → CPU fallback).
   final PoseProcessor? processor;
+
+  BodyPose? get pose => sample?.pose;
 
   bool get isActive =>
       status == PoseTrackingStatus.on || status == PoseTrackingStatus.starting;
 
   PoseTrackingState copyWith({
     PoseTrackingStatus? status,
-    ValueGetter<BodyPose?>? pose,
+    ValueGetter<TimedPose?>? sample,
     double? detectionsPerSecond,
-    double? cameraFramesPerSecond,
     double? averageInferenceMs,
+    double? averageLatencyMs,
     PoseProcessor? processor,
   }) => PoseTrackingState(
     status: status ?? this.status,
-    pose: pose != null ? pose() : this.pose,
+    sample: sample != null ? sample() : this.sample,
     detectionsPerSecond: detectionsPerSecond ?? this.detectionsPerSecond,
-    cameraFramesPerSecond: cameraFramesPerSecond ?? this.cameraFramesPerSecond,
     averageInferenceMs: averageInferenceMs ?? this.averageInferenceMs,
+    averageLatencyMs: averageLatencyMs ?? this.averageLatencyMs,
     failureDetail: failureDetail,
     processor: processor ?? this.processor,
   );

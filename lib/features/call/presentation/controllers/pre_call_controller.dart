@@ -29,6 +29,7 @@ class PreCallController extends Notifier<PreCallState> {
   late AgoraConfig _config;
   late int _localUid;
   late int _screenShareUid;
+  late int _videoShareUid;
   Timer? _echoTimer;
 
   @override
@@ -43,6 +44,9 @@ class PreCallController extends Notifier<PreCallState> {
     do {
       _screenShareUid = nextUid();
     } while (_screenShareUid == _localUid);
+    do {
+      _videoShareUid = nextUid();
+    } while (_videoShareUid == _localUid || _videoShareUid == _screenShareUid);
 
     final events = _engine.events.listen(_onEngineEvent);
     ref.onDispose(() {
@@ -216,6 +220,7 @@ class PreCallController extends Notifier<PreCallState> {
       channelId: state.channelId,
       localUid: _localUid,
       screenShareUid: _screenShareUid,
+      videoShareUid: _videoShareUid,
       displayName: name.isEmpty ? 'Guest ${_localUid % 10000}' : name,
       role: state.role,
       startWithMic: state.startWithMic,

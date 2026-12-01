@@ -49,6 +49,7 @@ class RemoteVideoMetrics {
     required this.bitrateKbps,
     required this.packetLossPercent,
     required this.frozenRatePercent,
+    required this.totalFrozenMs,
     required this.delayMs,
     required this.isLowStream,
   });
@@ -60,6 +61,13 @@ class RemoteVideoMetrics {
   final int bitrateKbps;
   final int packetLossPercent;
   final int frozenRatePercent;
+
+  /// Time this person's video has stood still since they joined (a gap of
+  /// over 500 ms between frames counts as frozen).
+  final int totalFrozenMs;
+
+  /// Capture on their phone to drawing on ours: what a doctor watching
+  /// movement actually waits.
   final int delayMs;
   final bool isLowStream;
 }
@@ -71,12 +79,16 @@ class RemoteAudioMetrics {
     required this.lossPercent,
     required this.jitterMs,
     required this.delayMs,
+    required this.bitrateKbps,
   });
 
   final int uid;
   final int lossPercent;
   final int jitterMs;
   final int delayMs;
+
+  /// Sound actually arriving from them: about 0 while they are muted.
+  final int bitrateKbps;
 }
 
 @immutable

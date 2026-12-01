@@ -78,8 +78,12 @@ class FakeEngine
   @override
   Future<bool> isBackgroundBlurSupported() async => true;
   @override
-  Future<void> setVideoQuality(VideoQuality quality) =>
-      _record('videoQuality:${quality.name}');
+  Future<void> setVideoQuality(
+    VideoQuality quality, {
+    bool isMotionCaptured = false,
+  }) => _record(
+    'videoQuality:${quality.name}${isMotionCaptured ? ':motion' : ''}',
+  );
   @override
   Future<void> setNoiseSuppression(bool enabled) => _record('ains:$enabled');
   @override
@@ -133,6 +137,39 @@ class FakeEngine
   Future<void> startNetworkTest() => _record('networkStart');
   @override
   Future<void> stopNetworkTest() => _record('networkStop');
+}
+
+class FakeVideoShare implements VideoShare {
+  final calls = <String>[];
+
+  /// Thrown by the next [start], when set.
+  Object? startError;
+
+  @override
+  bool get isSupported => true;
+  @override
+  Future<void> start({
+    required String channelId,
+    required int shareUid,
+    required String token,
+    required String url,
+  }) async {
+    calls.add('start:$shareUid:$url:$token');
+    final error = startError;
+    if (error != null) throw error;
+  }
+
+  @override
+  Future<void> play() async => calls.add('play');
+  @override
+  Future<void> pause() async => calls.add('pause');
+  @override
+  Future<void> seek(Duration position) async =>
+      calls.add('seek:${position.inSeconds}');
+  @override
+  Future<void> stop() async => calls.add('stop');
+  @override
+  Future<void> renewToken(String token) async => calls.add('renew:$token');
 }
 
 class FakeMessaging implements CallMessaging {
@@ -245,6 +282,7 @@ const presenceFollowUp = Duration(milliseconds: 60);
 
 const myUid = 111;
 const myShareUid = 222;
+const myVideoShareUid = 333;
 
 CallSession testSession({
   ParticipantRole role = ParticipantRole.guest,
@@ -254,6 +292,7 @@ CallSession testSession({
   channelId: 'room',
   localUid: myUid,
   screenShareUid: myShareUid,
+  videoShareUid: myVideoShareUid,
   displayName: 'Me',
   role: role,
   startWithMic: startWithMic,
@@ -273,6 +312,7 @@ class CallTestHarness {
         callEngineProvider.overrideWithValue(engine),
         mediaEffectsProvider.overrideWithValue(engine),
         callCaptureProvider.overrideWithValue(engine),
+        videoShareProvider.overrideWithValue(videoShare),
         preCallTestsProvider.overrideWithValue(engine),
         callMessagingProvider.overrideWithValue(messaging),
         pipServiceProvider.overrideWithValue(pip),
@@ -290,13 +330,14 @@ class CallTestHarness {
   }
 
   final engine = FakeEngine();
+  final videoShare = FakeVideoShare();
   final messaging = FakeMessaging();
   final pip = FakePip();
   final permissions = FakePermissions();
   final tokens = FakeTokens();
   final keepAliveService = FakeKeepAlive();
   late final ProviderContainer container;
-  final _uids = [myUid, myShareUid];
+  final _uids = [myUid, myShareUid, myVideoShareUid];
 
   int _nextUid() => _uids.isEmpty ? 999 : _uids.removeAt(0);
 

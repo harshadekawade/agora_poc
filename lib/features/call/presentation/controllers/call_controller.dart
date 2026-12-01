@@ -26,6 +26,7 @@ class CallController extends Notifier<CallState> {
   late CallEngine _engine;
   late MediaEffects _effects;
   late CallCapture _capture;
+  late VideoShare _videoShare;
   late PipService _pip;
   late TokenProvider _tokens;
   late CallMessenger _messenger;
@@ -71,11 +72,17 @@ class CallController extends Notifier<CallState> {
   /// so we know to switch back when they stop.
   bool _didAutoSwitchForShare = false;
 
+  /// The layout before a pin switched to speaker view, restored when the
+  /// pin is cleared; null keeps the current layout (the user picked one
+  /// while pinned).
+  CallLayout? _layoutBeforePin;
+
   @override
   CallState build() {
     _engine = ref.watch(callEngineProvider);
     _effects = ref.watch(mediaEffectsProvider);
     _capture = ref.watch(callCaptureProvider);
+    _videoShare = ref.watch(videoShareProvider);
     _pip = ref.watch(pipServiceProvider);
     _tokens = ref.watch(tokenProviderProvider);
     _messenger = ref.watch(callMessengerProvider);
@@ -92,6 +99,18 @@ class CallController extends Notifier<CallState> {
     // live, whichever path makes it live or ends it (leave, failure,
     // removal, PiP closed).
     listenSelf(_onLiveChanged);
+    listenSelf(_onCameraNeedsChanged);
+    listenSelf(_onTrackingHostChanged);
+    // A quality picked during a share or while tracked must keep the
+    // share's Low or the tracked frame rate.
+    ref.listen(
+      mediaSettingsControllerProvider.select((settings) => settings.quality),
+      (_, _) {
+        if (state.isSharingAnything || state.isMotionCaptured) {
+          unawaited(_applyCameraEncoding());
+        }
+      },
+    );
     ref.onDispose(() {
       engineEvents.cancel();
       pipEvents.cancel();
@@ -117,6 +136,7 @@ class CallController extends Notifier<CallState> {
       isCameraOn: session.startWithCamera,
       // The engine (and so the camera direction) outlives a single call.
       isFrontCamera: state.isFrontCamera,
+      isOwnPoseTracking: state.isOwnPoseTracking,
     );
     _log(
       'Joining "${session.channelId}" as ${session.displayName} '
@@ -195,10 +215,11 @@ class CallController extends Notifier<CallState> {
     state = state.copyWith(
       status: CallStatus.ended,
       participants: const {},
-      screenShareOwners: const {},
+      shares: const {},
       isPipActive: false,
       isMinimized: false,
       isScreenSharing: false,
+      isVideoSharing: false,
       isJoinSlow: false,
     );
   }
@@ -277,8 +298,7 @@ class CallController extends Notifier<CallState> {
         _log('Stopping screen share');
         await _capture.stopScreenShare();
         if (!ref.mounted) return;
-        state = state.copyWith(isScreenSharing: false);
-        unawaited(_sendPresence());
+        _setOwnShares(screen: false);
         return;
       }
       _log('Starting screen share (uid ${session.screenShareUid})');
@@ -314,22 +334,62 @@ class CallController extends Notifier<CallState> {
     if (state.layout == layout) return;
     // The user chose a layout; don't switch it back automatically later.
     _didAutoSwitchForShare = false;
+    _layoutBeforePin = null;
     state = state.copyWith(layout: layout);
     _log('Layout: ${layout.name}');
     _applyStreamQualities();
   }
 
   /// Focus view: shows [tile] big and everyone else as thumbnails. Tapping
-  /// the focused tile again goes back to the automatic choice.
+  /// the focused tile again goes back to the layout from before the pin.
   void togglePin(CallTile tile) {
-    final next = state.pinnedTile == tile ? null : tile;
-    state = state.copyWith(
-      pinnedTile: () => next,
-      layout: next == null ? null : CallLayout.speaker,
-    );
-    _log(next == null ? 'Unpinned' : 'Pinned ${_describeTile(next)}');
+    if (state.pinnedTile == tile) {
+      _unpin();
+      _log('Unpinned');
+    } else {
+      _pin(tile);
+      _log('Pinned ${_describeTile(tile)}');
+    }
     _applyStreamQualities();
     unawaited(_configurePip());
+  }
+
+  /// Shows [tile] big in speaker view, remembering the layout to go back to
+  /// (only from an unpinned state: moving the focus keeps the original).
+  void _pin(CallTile tile) {
+    if (state.pinnedTile == null) _layoutBeforePin = state.layout;
+    state = state.copyWith(pinnedTile: () => tile, layout: CallLayout.speaker);
+  }
+
+  /// Clears the pin and goes back to the layout from before it.
+  void _unpin() {
+    state = state.copyWith(pinnedTile: () => null, layout: _layoutBeforePin);
+    _layoutBeforePin = null;
+  }
+
+  /// Doctor only: tracks [uid]'s movement on this phone (null stops). Their
+  /// tile is shown big, we take their full-quality video, and their phone
+  /// is told (it shows a notice and sends smoother video).
+  void trackMovement(int? uid) {
+    if (!state.isHost || !state.isLive) return;
+    if (uid != null && !state.canTrack(uid)) return;
+    if (state.trackedUid == uid) return;
+    state = state.copyWith(trackedUid: () => uid);
+    if (uid == null) {
+      _log('Stopped tracking movement');
+    } else {
+      _log('Tracking movement of ${_nameOf(uid)}');
+      _pin(CallTile.remote(uid));
+      unawaited(_configurePip());
+    }
+    _applyStreamQualities();
+    unawaited(_sendPresence());
+  }
+
+  /// Our own pose tracking started or stopped (see the pose feature).
+  void setOwnPoseTracking(bool isOn) {
+    if (state.isOwnPoseTracking == isOn) return;
+    state = state.copyWith(isOwnPoseTracking: isOn);
   }
 
   /// Shrinks the call to the in-app floating window (or restores it).
@@ -459,6 +519,8 @@ class CallController extends Notifier<CallState> {
         _onMessage(fromUid, CallMessenger.read(event));
       case ScreenShareStateChanged(:final status, :final detail):
         _onScreenShareChanged(status, detail);
+      case VideoShareStateChanged(:final status, :final detail):
+        _onVideoShareChanged(status, detail);
       case VolumesUpdated() ||
           CallStatsUpdated() ||
           LocalVideoStatsUpdated() ||
@@ -467,9 +529,11 @@ class CallController extends Notifier<CallState> {
           SnapshotTaken() ||
           RecordingStateChanged() ||
           RecordingProgress() ||
+          VideoShareProgress() ||
           NetworkTestQuality() ||
           NetworkTestCompleted():
-        // Handled by the speaking, stats, capture and pre-call controllers.
+        // Handled by the speaking, stats, capture, video-share and pre-call
+        // controllers.
         break;
     }
   }
@@ -523,7 +587,7 @@ class CallController extends Notifier<CallState> {
     if (status == RemoteVideoStatus.frozen) {
       _frozenSince[uid] ??= DateTime.now();
       _frozenTimers.remove(uid)?.cancel();
-      if (!state.isScreenShare(uid)) {
+      if (!state.isShare(uid)) {
         _frozenTimers[uid] = Timer(
           _frozenNoticeDelay,
           () => _showFrozenNotice(uid),
@@ -596,36 +660,97 @@ class CallController extends Notifier<CallState> {
     if (!isSharing) {
       unawaited(_capture.stopScreenShare().catchError((_) {}));
     }
-    if (state.isScreenSharing != isSharing) {
-      state = state.copyWith(isScreenSharing: isSharing);
-      unawaited(_sendPresence());
-      unawaited(_setCameraQualityForSharing(isSharing));
-    }
+    if (state.isScreenSharing != isSharing) _setOwnShares(screen: isSharing);
     if (wasStarting || !isSharing) unawaited(_configurePip());
   }
 
-  /// Camera and screen share one upload. On a slow connection the screen
-  /// matters more, so the camera drops to Low while sharing and returns to
-  /// the user's chosen quality afterwards.
-  Future<void> _setCameraQualityForSharing(bool isSharing) async {
+  void _onVideoShareChanged(VideoShareStatus status, String? detail) {
+    _log('Video share ${status.name}${detail == null ? '' : ' ($detail)'}');
+    final isSharing = switch (status) {
+      VideoShareStatus.opening ||
+      VideoShareStatus.playing ||
+      VideoShareStatus.paused ||
+      VideoShareStatus.ended => true,
+      VideoShareStatus.stopped || VideoShareStatus.failed => false,
+    };
+    // A file that can't be played: leave the video connection, or it
+    // lingers in the room as an empty tile on the other phones.
+    if (status == VideoShareStatus.failed) {
+      unawaited(_videoShare.stop().catchError((Object _) {}));
+    }
+    if (state.isVideoSharing != isSharing) _setOwnShares(video: isSharing);
+  }
+
+  /// Records what we share and tells the others (the camera makes room in
+  /// the upload: see [_applyCameraEncoding]).
+  void _setOwnShares({bool? screen, bool? video}) {
+    state = state.copyWith(isScreenSharing: screen, isVideoSharing: video);
+    unawaited(_sendPresence());
+  }
+
+  void _onCameraNeedsChanged(CallState? previous, CallState next) {
+    final wasSharing = previous?.isSharingAnything ?? false;
+    final wasCaptured = previous?.isMotionCaptured ?? false;
+    if (wasSharing == next.isSharingAnything &&
+        wasCaptured == next.isMotionCaptured) {
+      return;
+    }
+    unawaited(_applyCameraEncoding());
+  }
+
+  /// What the camera sends, from the user's chosen quality and what the call
+  /// needs now:
+  /// - camera and shares use one upload, and on a slow connection the
+  ///   shared screen or video matters more, so the camera drops to Low while
+  ///   we share;
+  /// - while our movement is analysed, it sends more frames a second.
+  Future<void> _applyCameraEncoding() async {
+    final isSharing = state.isSharingAnything;
+    final isMotionCaptured = state.isMotionCaptured;
     final quality = isSharing
         ? VideoQuality.low
         : ref.read(mediaSettingsControllerProvider).quality;
     try {
-      await _effects.setVideoQuality(quality);
+      await _effects.setVideoQuality(
+        quality,
+        isMotionCaptured: isMotionCaptured,
+      );
+      final frameRate = isMotionCaptured
+          ? VideoQuality.motionFrameRate
+          : quality.frameRate;
       _log(
-        'Camera quality ${isSharing ? 'lowered' : 'restored'}: '
-        '${quality.name}',
+        'Camera quality ${isSharing ? 'lowered' : 'set'}: ${quality.name}, '
+        '$frameRate fps${isMotionCaptured ? ' (movement tracked)' : ''}',
       );
     } catch (error) {
       _log('Camera quality change failed: $error');
     }
   }
 
-  /// A shared screen is unreadable as a grid tile, so switch to speaker view
-  /// (the screen becomes the main tile).
-  void _onRemoteShareStarted(int ownerUid) {
-    _log('${_nameOf(ownerUid)} started sharing their screen');
+  void _onTrackingHostChanged(CallState? previous, CallState next) {
+    final before = previous?.trackingHost;
+    final after = next.trackingHost;
+    if (before?.uid == after?.uid) return;
+    if (after != null) {
+      _log('${_nameOf(after.uid)} is tracking your movement');
+    } else if (before != null) {
+      _log('${_nameOf(before.uid)} stopped tracking your movement');
+    }
+  }
+
+  /// A shared screen or video is unreadable as a grid tile, so switch to
+  /// speaker view (the share becomes the main tile). A new exercise video
+  /// also takes the focus from any pinned tile: the patient is about to
+  /// follow it. They can still tap another tile to make it big.
+  void _onRemoteShareStarted(int ownerUid, ShareKind kind) {
+    final what = switch (kind) {
+      ShareKind.screen => 'their screen',
+      ShareKind.video => 'a video',
+    };
+    _log('${_nameOf(ownerUid)} started sharing $what');
+    // Unpinning first restores the layout from before the pin, so the
+    // switch below is undone again when the share ends.
+    if (kind == ShareKind.video && state.pinnedTile != null) _unpin();
     if (state.layout != CallLayout.grid) return;
     _didAutoSwitchForShare = true;
     state = state.copyWith(layout: CallLayout.speaker);
@@ -634,7 +759,7 @@ class CallController extends Notifier<CallState> {
   /// Back to grid once every share has ended, unless the user picked a
   /// layout or pinned someone in the meantime.
   void _restoreLayoutIfSharesEnded() {
-    if (!_didAutoSwitchForShare || state.screenShareOwners.isNotEmpty) return;
+    if (!_didAutoSwitchForShare || state.shares.isNotEmpty) return;
     _didAutoSwitchForShare = false;
     if (state.layout == CallLayout.speaker && state.pinnedTile == null) {
       state = state.copyWith(layout: CallLayout.grid);
@@ -653,26 +778,28 @@ class CallController extends Notifier<CallState> {
         :final role,
         :final isHandRaised,
         :final screenShareUid,
+        :final videoShareUid,
+        :final trackedUid,
       ):
         _upsertParticipant(
           fromUid,
-          (p) => p.copyWith(name: name, role: role, isHandRaised: isHandRaised),
+          (p) => p.copyWith(
+            name: name,
+            role: role,
+            isHandRaised: isHandRaised,
+            trackedUid: () => trackedUid,
+          ),
         );
-        final isNewShare =
-            screenShareUid != null &&
-            !state.screenShareOwners.containsKey(screenShareUid);
-        state = state.copyWith(
-          screenShareOwners: {
-            for (final entry in state.screenShareOwners.entries)
-              if (entry.value != fromUid) entry.key: entry.value,
-            ?screenShareUid: fromUid,
-          },
-        );
-        if (isNewShare) {
-          _onRemoteShareStarted(fromUid);
-        } else if (screenShareUid == null) {
-          _restoreLayoutIfSharesEnded();
-        }
+        _updateSharesOf(fromUid, {
+          ?screenShareUid: SharedStream(
+            ownerUid: fromUid,
+            kind: ShareKind.screen,
+          ),
+          ?videoShareUid: SharedStream(
+            ownerUid: fromUid,
+            kind: ShareKind.video,
+          ),
+        });
         _onParticipantsChanged();
       case HandRaisedMessage(:final isRaised):
         _log('${_nameOf(fromUid)} ${isRaised ? 'raised' : 'lowered'} hand');
@@ -698,6 +825,25 @@ class CallController extends Notifier<CallState> {
     }
   }
 
+  /// Replaces what [ownerUid] shares with [current] (from their presence).
+  void _updateSharesOf(int ownerUid, Map<int, SharedStream> current) {
+    final started = [
+      for (final MapEntry(key: uid, value: share) in current.entries)
+        if (state.shares[uid] != share) share.kind,
+    ];
+    state = state.copyWith(
+      shares: {
+        for (final entry in state.shares.entries)
+          if (entry.value.ownerUid != ownerUid) entry.key: entry.value,
+        ...current,
+      },
+    );
+    for (final kind in started) {
+      _onRemoteShareStarted(ownerUid, kind);
+    }
+    _restoreLayoutIfSharesEnded();
+  }
+
   bool _isFromHost(int uid) {
     final isHost = state.participants[uid]?.role == ParticipantRole.host;
     if (!isHost) _log('Ignored host action from non-host uid $uid');
@@ -710,6 +856,7 @@ class CallController extends Notifier<CallState> {
 
   String _describeTile(CallTile tile) => switch (tile.kind) {
     CallTileKind.localCamera => 'own camera',
+    CallTileKind.localVideoShare => 'own shared video',
     CallTileKind.remote => 'uid ${tile.uid}',
   };
 
@@ -724,13 +871,19 @@ class CallController extends Notifier<CallState> {
   }
 
   void _removeParticipant(int uid) {
+    if (state.trackedUid == uid) {
+      _log('Stopped tracking movement: ${_nameOf(uid)} left');
+      state = state.copyWith(trackedUid: () => null);
+      unawaited(_sendPresence());
+    }
+    if (state.pinnedTile == CallTile.remote(uid)) _unpin();
     state = state.copyWith(
       participants: Map.of(state.participants)..remove(uid),
-      screenShareOwners: {
-        for (final entry in state.screenShareOwners.entries)
-          if (entry.key != uid && entry.value != uid) entry.key: entry.value,
+      shares: {
+        for (final entry in state.shares.entries)
+          if (entry.key != uid && entry.value.ownerUid != uid)
+            entry.key: entry.value,
       },
-      pinnedTile: state.pinnedTile == CallTile.remote(uid) ? () => null : null,
       activeSpeakerUid: state.activeSpeakerUid == uid ? () => null : null,
     );
     _streamQuality.remove(uid);
@@ -779,6 +932,8 @@ class CallController extends Notifier<CallState> {
           role: session.role,
           isHandRaised: state.isHandRaised,
           screenShareUid: state.isScreenSharing ? session.screenShareUid : null,
+          videoShareUid: state.isVideoSharing ? session.videoShareUid : null,
+          trackedUid: state.trackedUid,
         ),
       );
     } catch (error) {
@@ -800,9 +955,15 @@ class CallController extends Notifier<CallState> {
     final session = state.session;
     if (session == null) return;
     final isScreen = forUid == session.screenShareUid;
-    final which = isScreen ? 'screen' : 'call';
+    final isVideo = forUid == session.videoShareUid;
+    final isShare = isScreen || isVideo;
+    final which = isScreen
+        ? 'screen'
+        : isVideo
+        ? 'video'
+        : 'call';
     _log('Token ${isExpired ? 'expired' : 'expiring'} ($which) → renewing');
-    if (!isScreen) state = state.copyWith(isTokenExpiring: true);
+    if (!isShare) state = state.copyWith(isTokenExpiring: true);
     try {
       final token = await _tokens.rtcToken(
         channelId: session.channelId,
@@ -810,16 +971,18 @@ class CallController extends Notifier<CallState> {
       );
       if (isScreen) {
         await _capture.renewScreenShareToken(token);
+      } else if (isVideo) {
+        await _videoShare.renewToken(token);
       } else {
         await _engine.renewToken(token);
       }
       if (!ref.mounted) return;
       _log('Token renewed ($which)');
-      if (!isScreen) state = state.copyWith(isTokenExpiring: false);
+      if (!isShare) state = state.copyWith(isTokenExpiring: false);
     } catch (error) {
       if (!ref.mounted) return;
       _log('Token renewal failed ($which): $error');
-      if (isExpired && !isScreen) {
+      if (isExpired && !isShare) {
         _fail(CallFailure.tokenExpired);
         unawaited(_leaveQuietly());
       }
@@ -894,6 +1057,7 @@ class CallController extends Notifier<CallState> {
     _slowJoinTimer?.cancel();
     _cancelFrozenTimers();
     _didAutoSwitchForShare = false;
+    _layoutBeforePin = null;
     _isStartingShare = false;
     _isPipExitPending = false;
     // Always, not only when sharing: a half-started share is also in the
@@ -903,9 +1067,20 @@ class CallController extends Notifier<CallState> {
     } catch (error) {
       _log('Screen share stop error: $error');
     }
-    if (state.isScreenSharing) {
-      // The camera was lowered for sharing; the next call starts normal.
-      await _setCameraQualityForSharing(false);
+    try {
+      await _videoShare.stop();
+    } catch (error) {
+      _log('Video share stop error: $error');
+    }
+    if (state.isSharingAnything || state.isMotionCaptured) {
+      // The camera was changed for this call; the next one starts normal.
+      try {
+        final quality = ref.read(mediaSettingsControllerProvider).quality;
+        await _effects.setVideoQuality(quality);
+        _log('Camera quality restored: ${quality.name}');
+      } catch (error) {
+        _log('Camera quality change failed: $error');
+      }
     }
     try {
       await _engine.leave();

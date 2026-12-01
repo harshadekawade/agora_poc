@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/strings/poc_strings.dart';
+import '../../../pose/presentation/providers/pose_providers.dart';
 import '../layout/call_layout_planner.dart';
 import '../providers/call_providers.dart';
 import '../state/call_labels.dart';
@@ -46,6 +47,9 @@ class CallScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(callControllerProvider);
     final log = ref.watch(callLogProvider);
+    // Starts the doctor-side tracker, which then follows whoever the doctor
+    // picks (it lives on while the call is minimised).
+    ref.listen(trackedPoseProvider, (_, _) {});
 
     return PopScope(
       // Back during a call minimises it; back while joining cancels it.

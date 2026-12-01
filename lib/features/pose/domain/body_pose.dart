@@ -48,10 +48,16 @@ class PosePoint {
     required this.visibility,
   });
 
+  /// Below this the model is guessing (e.g. a joint out of frame or
+  /// blurred), so the point is not drawn or judged.
+  static const minVisibility = 0.5;
+
   final double x;
   final double y;
   final double z;
   final double visibility;
+
+  bool get isVisible => visibility >= minVisibility;
 }
 
 /// One detected body in an image of [imageWidth] × [imageHeight].
@@ -101,10 +107,32 @@ class BodyPose {
 /// The outcome of one detection: a body, or none in view.
 @immutable
 class PoseDetection {
-  const PoseDetection({required this.pose, required this.inferenceMs});
+  const PoseDetection({
+    required this.pose,
+    required this.inferenceMs,
+    this.convertMs = 0,
+  });
 
   final BodyPose? pose;
 
   /// On-device time for frame conversion plus the model.
   final int inferenceMs;
+
+  /// The part of [inferenceMs] spent turning the frame into the model's
+  /// picture (rotation, scaling, colour).
+  final int convertMs;
+}
+
+/// Monotonic time since an arbitrary start. Every pose time ([TimedPose])
+/// is on this one timeline, so ages and predictions can be compared.
+typedef PoseClock = Duration Function();
+
+/// A body and when it was in front of the camera: the moment its video
+/// frame reached this phone, on the [PoseClock] timeline.
+@immutable
+class TimedPose {
+  const TimedPose(this.pose, this.takenAt);
+
+  final BodyPose pose;
+  final Duration takenAt;
 }

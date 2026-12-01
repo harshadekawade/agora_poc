@@ -11,7 +11,8 @@ void main() {
   const patientUid = 5;
   late CallTestHarness h;
 
-  Map<int, BodyPose> poses() => h.container.read(remotePoseProvider);
+  Map<int, TimedPose> poses() => h.container.read(remotePoseProvider);
+  var now = const Duration(seconds: 10);
 
   final pose = BodyPose(
     imageWidth: 180,
@@ -26,17 +27,18 @@ void main() {
     h = CallTestHarness(
       extraOverrides: [
         remotePoseStaleAfterProvider.overrideWithValue(staleAfter),
+        poseClockProvider.overrideWithValue(() => now),
       ],
     );
     h.keepAlive(remotePoseProvider);
   });
 
-  Future<void> receive(BodyPose? body) async {
+  Future<void> receive(BodyPose? body, {int ageMs = 0}) async {
     h.engine.emitMessage(
       patientUid,
       body == null
           ? PoseMessageMapper.cleared
-          : PoseMessageMapper.toMessage(body),
+          : PoseMessageMapper.toMessage(body, ageMs: ageMs),
     );
     await settle();
   }
@@ -45,7 +47,17 @@ void main() {
     await receive(pose);
 
     expect(poses().keys, [patientUid]);
-    expect(poses()[patientUid]!.imageHeight, 320);
+    expect(poses()[patientUid]!.pose.imageHeight, 320);
+  });
+
+  test('timed by when their camera saw it, not when it arrived', () async {
+    now = const Duration(seconds: 10);
+    await receive(pose, ageMs: 120);
+
+    expect(
+      poses()[patientUid]!.takenAt,
+      const Duration(seconds: 10) - const Duration(milliseconds: 120),
+    );
   });
 
   test('a cleared pose removes their skeleton at once', () async {

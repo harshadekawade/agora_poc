@@ -35,6 +35,15 @@ void main() {
     expect(back[BodyLandmark.nose].visibility, 1.0);
   });
 
+  test('the age travels with the pose', () {
+    final message = PoseMessageMapper.toMessage(
+      poseWith(const PosePoint(x: 0.5, y: 0.5, z: 0, visibility: 0.9)),
+      ageMs: 90,
+    );
+
+    expect(message.ageMs, 90);
+  });
+
   test('a cleared message means no body', () {
     expect(PoseMessageMapper.fromMessage(PoseMessageMapper.cleared), isNull);
   });

@@ -9,6 +9,7 @@ class CallSession {
     required this.channelId,
     required this.localUid,
     required this.screenShareUid,
+    required this.videoShareUid,
     required this.displayName,
     required this.role,
     required this.startWithMic,
@@ -21,6 +22,9 @@ class CallSession {
 
   /// Second identity used only while sharing the screen.
   final int screenShareUid;
+
+  /// Third identity used only while sharing a video file.
+  final int videoShareUid;
   final String displayName;
   final ParticipantRole role;
   final bool startWithMic;

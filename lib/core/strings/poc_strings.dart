@@ -91,6 +91,31 @@ abstract final class PocStrings {
   static const waitingForOthers = 'Waiting for others to join…';
   static const you = 'You';
   static const screenOf = 'Screen';
+  static const exerciseVideo = 'Exercise video';
+  static const yourSharedVideo = 'Your shared video';
+  static const openingVideo = 'Opening video…';
+  static const exerciseLibrary = 'Exercise videos';
+  static const searchExercises = 'Search exercises';
+  static const libraryFailed = 'Could not load the exercise videos.';
+  static const libraryEmpty = 'No exercise videos match.';
+  static const nowSharing = 'Sharing now';
+  static String exerciseCount(int total) =>
+      total == 1 ? '1 video' : '$total videos';
+  static const videoShareFailed = 'Could not share that video';
+  static const dismiss = 'OK';
+  static const playVideo = 'Play';
+  static const pauseVideo = 'Pause';
+
+  /// "1:05 / 3:20" for the shared video's progress.
+  static String videoProgress(Duration position, Duration duration) =>
+      '${_clock(position)} / ${_clock(duration)}';
+
+  static String _clock(Duration time) {
+    final minutes = time.inMinutes;
+    final seconds = time.inSeconds.remainder(Duration.secondsPerMinute);
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
   static const videoFrozen = 'Video frozen';
   static const connectingVideo = 'Connecting video…';
   static const slowUploadWhileSharing =
@@ -118,6 +143,8 @@ abstract final class PocStrings {
   static const switchCamera = 'Flip camera';
   static const shareScreen = 'Share screen';
   static const shareScreenUnsupported = 'Needs an iOS extension (not in POC)';
+  static const shareVideo = 'Share video';
+  static const shareVideoDoctorOnly = 'Only the doctor (host) shares videos';
   static const raiseHand = 'Raise hand';
   static const lowerHand = 'Lower hand';
   static const gridView = 'Grid view';
@@ -164,18 +191,100 @@ abstract final class PocStrings {
 
   // Pose tracking (BlazePose test)
   static const poseTracking = 'Pose (test)';
-  static const poseUnsupported = 'Android only for now';
+  static const poseUnsupported = 'Not supported on this device';
   static const poseLoading = 'Pose: loading model…';
   static const poseSettings = 'Pose (test)';
   static const poseOnGpu = 'GPU';
   static const poseOnCpu = 'CPU';
   static String posePerSecond(int rate) => '$rate/s';
+  static const poseSmoothed = 'Smooth + predict';
+  static const poseAnglesShown = 'Angles';
   static String poseStats({
     required String processor,
     required double perSecond,
     required int inferenceMs,
+    required int latencyMs,
     required bool isBodyFound,
   }) =>
       'Pose $processor ${perSecond.toStringAsFixed(1)}/s · $inferenceMs ms'
+      ' · lag $latencyMs ms'
       '${isBodyFound ? '' : ' · no body'}';
+
+  /// A joint angle drawn beside the joint, e.g. "92°".
+  static String jointAngle(double degrees) => '${degrees.round()}°';
+
+  // Movement tracking (the doctor tracks a chosen person's video).
+  static const trackMovement = 'Track movement';
+  static const trackMovementDoctorOnly = 'Only the doctor (host) tracks';
+  static const trackMovementHint =
+      'Their skeleton is found in the video on this phone; their phone '
+      'sends smoother video meanwhile and shows that you track them.';
+  static const nobodyToTrack = 'Nobody else has joined yet';
+  static const stopTracking = 'Stop tracking';
+  static const trackingNow = 'Tracking';
+  static String trackedBy(String doctor) => '$doctor is tracking your movement';
+  static String trackingStats({
+    required String processor,
+    required double perSecond,
+    required int inferenceMs,
+    required int latencyMs,
+    required bool isBodyFound,
+  }) =>
+      'Tracking $processor ${perSecond.toStringAsFixed(1)}/s · $inferenceMs ms'
+      ' · lag $latencyMs ms'
+      '${isBodyFound ? '' : ' · no body'}';
+
+  // Pose test lab (movement tracking on stock clips).
+  static const poseLab = 'Pose test lab';
+  static const poseLabHint =
+      'Test movement tracking on exercise clips: no person or call needed.';
+  static const poseLabPickClip = 'Pick a clip to test';
+  static const poseLabIdle = 'The clip plays here with its skeleton.';
+  static const poseLabDownloading = 'Downloading the clip…';
+  static String poseLabAnalysing(double progress) =>
+      'Reference pass: ${(progress * 100).round()}% (every frame, once '
+      'per clip)';
+  static String poseLabPlaying(double perSecond, int latencyMs) =>
+      'Tracking ${perSecond.toStringAsFixed(0)}/s · lag $latencyMs ms';
+  static const poseLabStop = 'Stop';
+  static const poseLabRun = 'Run test';
+  static const poseLabFailed = 'Test failed';
+  static const poseLabResult = 'Result';
+  static const poseLabRaw = 'Raw';
+  static const poseLabSmoothOnly = 'Smooth only';
+  static const poseLabPredict50 = 'Predict 50 ms';
+  static const poseLabPredict100 = 'Predict 100 ms';
+  static const poseLabPredict150 = 'Predict 150 ms';
+  static const poseLabAdaptive150 = 'Adaptive 150 ms';
+  static const poseLabDrawing = 'Drawing';
+  static const poseLabHands = 'Hands avg';
+  static const poseLabHandsWorst = 'Worst 5%';
+  static const poseLabOnTarget = 'On target';
+  static const poseLabLag = 'Lag';
+  static const poseLabAngles = 'Angles';
+  static const poseLabScoreHint =
+      'Hand error in pixels of the clip (lower is better); on target = within '
+      '3% of the clip height; angles = average error of the elbow, shoulder, '
+      'hip and knee angles; lag = how far the drawing trails the video. All '
+      'rows use the same detections; the call draws "Predict 150 ms".';
+  static const poseLabNothing = 'Nothing to compare';
+  static String poseLabPx(double px) => '${px.round()} px';
+  static String poseLabPercent(double share) => '${(share * 100).round()}%';
+  static String poseLabMs(int ms) => '$ms ms';
+  static String poseLabDegrees(double? degrees) =>
+      degrees == null ? '–' : '${degrees.round()}°';
+  static String poseLabSummary({
+    required String processor,
+    required double perSecond,
+    required int latencyMs,
+    required double handsLost,
+    required double referenceBody,
+  }) =>
+      'Model on $processor · ${perSecond.toStringAsFixed(1)} checks/s · '
+      'frame→points $latencyMs ms · hands lost ${(handsLost * 100).round()}% · '
+      'body in reference ${(referenceBody * 100).round()}%';
+  static const poseLabNote =
+      "Lag is measured against the player's position, so it includes about "
+      'one frame of display delay for every row.';
+  static const poseLabCredit = 'Clips: Pexels (free licence)';
 }

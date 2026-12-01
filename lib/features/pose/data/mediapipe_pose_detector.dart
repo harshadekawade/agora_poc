@@ -41,6 +41,7 @@ class MediaPipePoseDetector implements PoseDetector {
     return PoseDetection(
       pose: _toBodyPose(result),
       inferenceMs: result.inferenceMs,
+      convertMs: result.convertMs,
     );
   }
 

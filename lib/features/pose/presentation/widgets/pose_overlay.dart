@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/strings/poc_strings.dart';
+import '../../../call/presentation/providers/call_providers.dart';
 import '../controllers/pose_tracking_state.dart';
 import '../providers/pose_providers.dart';
 import 'skeleton_view.dart';
@@ -17,30 +18,61 @@ class PoseOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pose = ref.watch(
-      poseTrackingControllerProvider.select((s) => s.isActive ? s.pose : null),
+    final isActive = ref.watch(
+      poseTrackingControllerProvider.select((s) => s.isActive),
     );
-    if (pose == null) return const SizedBox.shrink();
-    return SkeletonView(pose: pose, isMirrored: isMirrored);
+    if (!isActive) return const SizedBox.shrink();
+    // Kept mounted with no body while tracking runs, so a body lost for a
+    // moment is held rather than flickering.
+    return SkeletonView(
+      sample: ref.watch(poseTrackingControllerProvider.select((s) => s.sample)),
+      clock: ref.watch(poseClockProvider),
+      isMirrored: isMirrored,
+      isSmoothed: ref.watch(poseSettingsProvider.select((s) => s.isSmoothed)),
+      areAnglesShown: ref.watch(
+        poseSettingsProvider.select((s) => s.areAnglesShown),
+      ),
+    );
   }
 }
 
-/// Live pose rates for our own big tile. Sits in the tile's label column
-/// (above the name), so the call's top bar never covers it.
+/// Live pose rates on a big tile: our own camera's, or (with [trackedUid])
+/// those of the person we track. Sits in the tile's label column (above
+/// the name), so the call's top bar never covers it.
 class PoseStatsChip extends ConsumerWidget {
-  const PoseStatsChip({super.key});
+  const PoseStatsChip({super.key, this.trackedUid});
+
+  /// The tile's person, when it is not our own camera.
+  final int? trackedUid;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tracking = ref.watch(poseTrackingControllerProvider);
+    final uid = trackedUid;
+    final isTracked =
+        uid != null &&
+        ref.watch(
+          callControllerProvider.select((call) => call.trackedUid == uid),
+        );
+    if (uid != null && !isTracked) return const SizedBox.shrink();
+    final tracking = ref.watch(
+      isTracked ? trackedPoseProvider : poseTrackingControllerProvider,
+    );
     if (!tracking.isActive) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final text = switch (tracking.status) {
       PoseTrackingStatus.starting => PocStrings.poseLoading,
+      _ when isTracked => PocStrings.trackingStats(
+        processor: tracking.processor?.name.toUpperCase() ?? '',
+        perSecond: tracking.detectionsPerSecond,
+        inferenceMs: tracking.averageInferenceMs.round(),
+        latencyMs: tracking.averageLatencyMs.round(),
+        isBodyFound: tracking.pose != null,
+      ),
       _ => PocStrings.poseStats(
         processor: tracking.processor?.name.toUpperCase() ?? '',
         perSecond: tracking.detectionsPerSecond,
         inferenceMs: tracking.averageInferenceMs.round(),
+        latencyMs: tracking.averageLatencyMs.round(),
         isBodyFound: tracking.pose != null,
       ),
     };

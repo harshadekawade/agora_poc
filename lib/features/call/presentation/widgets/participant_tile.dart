@@ -13,7 +13,8 @@ import '../state/participant_names.dart';
 import 'participant_avatar.dart';
 import 'video_view_keys.dart';
 
-/// One person's (or screen's) video with name, mic, hand and speaking ring.
+/// One person's (or a shared screen's or video's) video with name, mic,
+/// hand and speaking ring.
 class ParticipantTile extends ConsumerWidget {
   const ParticipantTile({
     super.key,
@@ -47,8 +48,13 @@ class ParticipantTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final radius = isCompact ? _compactRadius : _radius;
-    // Shared screens are letterboxed, so their bars should read as black.
-    final isScreen = !tile.isLocal && state.isScreenShare(tile.uid);
+    // Shared screens and videos are letterboxed, so their bars should read
+    // as black.
+    final isShare = switch (tile.kind) {
+      CallTileKind.localCamera => false,
+      CallTileKind.localVideoShare => true,
+      CallTileKind.remote => state.isShare(tile.uid),
+    };
 
     return GestureDetector(
       onTap: onTap,
@@ -58,13 +64,13 @@ class ParticipantTile extends ConsumerWidget {
           fit: StackFit.expand,
           children: [
             ColoredBox(
-              color: isScreen ? scheme.scrim : scheme.surfaceContainerHigh,
+              color: isShare ? scheme.scrim : scheme.surfaceContainerHigh,
             ),
             _TileVideo(
               tile: tile,
               state: state,
               isCompact: isCompact,
-              isZoomable: isZoomable && isScreen,
+              isZoomable: isZoomable && isShare,
             ),
             _SpeakingRing(tile: tile, radius: radius),
             // Stats sit just above the name, never at the top where the
@@ -77,7 +83,10 @@ class ParticipantTile extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!isCompact && tile.isLocal) const PoseStatsChip(),
+                  if (!isCompact && tile.kind == CallTileKind.localCamera)
+                    const PoseStatsChip(),
+                  if (!isCompact && tile.kind == CallTileKind.remote)
+                    PoseStatsChip(trackedUid: tile.uid),
                   if (!isCompact) _TileStatsBadge(tile: tile),
                   _TileLabel(tile: tile, state: state, isCompact: isCompact),
                 ],
@@ -132,14 +141,16 @@ class _TileVideo extends ConsumerWidget {
             PoseOverlay(isMirrored: state.isFrontCamera),
           ],
         );
+      case CallTileKind.localVideoShare:
+        return KeyedSubtree(key: videoKey, child: views.localSharedVideo());
       case CallTileKind.remote:
         final participant = state.participants[tile.uid];
         final status = participant?.videoStatus ?? RemoteVideoStatus.connecting;
         if (isAudioOnly || status == RemoteVideoStatus.off) return avatar;
-        final isScreen = state.isScreenShare(tile.uid);
+        final isShare = state.isShare(tile.uid);
         final video = KeyedSubtree(
           key: videoKey,
-          child: views.remote(tile.uid, fitWholeFrame: isScreen),
+          child: views.remote(tile.uid, fitWholeFrame: isShare),
         );
         return Stack(
           fit: StackFit.expand,
@@ -150,7 +161,13 @@ class _TileVideo extends ConsumerWidget {
               InteractiveViewer(maxScale: _maxZoom, child: video)
             else
               video,
-            if (!isScreen) RemotePoseOverlay(uid: tile.uid),
+            // A shared video gets a skeleton only when the doctor tracks
+            // it; it is shown whole (letterboxed), so the skeleton is too.
+            if (!isShare || state.trackedUid == tile.uid)
+              RemotePoseOverlay(
+                uid: tile.uid,
+                fit: isShare ? BoxFit.contain : BoxFit.cover,
+              ),
             if (status == RemoteVideoStatus.connecting)
               _ConnectingOverlay(avatar: avatar, isCompact: isCompact),
             if (participant?.isFrozenNoticeVisible ?? false)
@@ -249,12 +266,14 @@ class _SpeakingRing extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isSpeaking = ref.watch(
+    final isLoud = ref.watch(
       speakingControllerProvider.select(
         (volumes) =>
             (volumes[tile.uid] ?? 0) > SpeakingController.speakingThreshold,
       ),
     );
+    // Our shared video has no voice of its own; uid 0 is our microphone.
+    final isSpeaking = isLoud && tile.kind != CallTileKind.localVideoShare;
     return IgnorePointer(
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
@@ -289,11 +308,13 @@ class _TileLabel extends StatelessWidget {
     final participant = state.participants[tile.uid];
     final isMicOff = switch (tile.kind) {
       CallTileKind.localCamera => state.isMicMuted,
+      CallTileKind.localVideoShare => false,
       CallTileKind.remote =>
-        !state.isScreenShare(tile.uid) && participant?.isMicOn == false,
+        !state.isShare(tile.uid) && participant?.isMicOn == false,
     };
     final isHandRaised = switch (tile.kind) {
       CallTileKind.localCamera => state.isHandRaised,
+      CallTileKind.localVideoShare => false,
       CallTileKind.remote => participant?.isHandRaised ?? false,
     };
     final isPinned = state.pinnedTile == tile;
@@ -367,6 +388,9 @@ class _TileStatsBadge extends ConsumerWidget {
         text =
             '↑ ${local.width}×${local.height} ${local.frameRate}fps '
             '${local.bitrateKbps}kbps';
+      case CallTileKind.localVideoShare:
+        // What the others receive shows on their tile.
+        return const SizedBox.shrink();
       case CallTileKind.remote:
         final video = stats.remoteVideo[tile.uid];
         final audio = stats.remoteAudio[tile.uid];
@@ -375,7 +399,8 @@ class _TileStatsBadge extends ConsumerWidget {
             '${video.width}×${video.height} ${video.frameRate}fps '
             '${video.bitrateKbps}kbps ${video.isLowStream ? 'LOW' : 'HIGH'}\n'
             'loss v${video.packetLossPercent}% '
-            'a${audio?.lossPercent ?? 0}% · delay ${video.delayMs}ms';
+            'a${audio?.lossPercent ?? 0}% · delay ${video.delayMs}ms · '
+            'frozen ${video.frozenRatePercent}%';
     }
 
     final scheme = Theme.of(context).colorScheme;

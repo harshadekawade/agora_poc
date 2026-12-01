@@ -1,0 +1,189 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../../pose/domain/body_pose.dart';
+import '../../pose/domain/joint_angles.dart';
+import 'reference_track.dart';
+
+/// What was drawn over the clip at one moment of the live pass.
+@immutable
+class PoseScoreSample {
+  const PoseScoreSample({required this.videoTime, required this.shown});
+
+  /// The clip's position on screen at that moment.
+  final Duration videoTime;
+
+  /// The skeleton drawn then; null when none was.
+  final BodyPose? shown;
+}
+
+/// How well a drawn skeleton followed the body in a clip. Distances are in
+/// pixels of the clip, angles in degrees.
+@immutable
+class TrackingScore {
+  const TrackingScore({
+    required this.samples,
+    required this.handErrorPx,
+    required this.handErrorP95Px,
+    required this.bodyErrorPx,
+    required this.handsWithinTolerance,
+    required this.lagMs,
+    this.angleErrorDeg,
+    this.angleErrorP95Deg,
+  });
+
+  /// Moments compared (where both the drawing and the reference had the
+  /// joint).
+  final int samples;
+
+  /// Average distance of the drawn wrists from the real ones.
+  final double handErrorPx;
+
+  /// 95th percentile: the bad moments, without one-off outliers.
+  final double handErrorP95Px;
+
+  /// Average over the main body joints (shoulders to ankles).
+  final double bodyErrorPx;
+
+  /// 0–1 of wrist positions within the tolerance.
+  final double handsWithinTolerance;
+
+  /// How far behind the video the drawn skeleton effectively was: the
+  /// shift of the reference that matches the drawing best. Negative means
+  /// ahead (prediction overshooting).
+  final int lagMs;
+
+  /// Average difference of the drawn [BodyAngle]s from the real ones; null
+  /// when no angle could be compared (e.g. legs out of frame all along).
+  final double? angleErrorDeg;
+
+  /// 95th percentile of the angle differences.
+  final double? angleErrorP95Deg;
+}
+
+/// Scores a live pass against the [ReferenceTrack] of the same clip.
+/// Pure, so it is unit-tested and can score smoothed and raw drawings of
+/// one run side by side.
+class PoseScorer {
+  const PoseScorer({
+    this.toleranceShareOfHeight = 0.03,
+    this.minLag = const Duration(milliseconds: -100),
+    this.maxLag = const Duration(milliseconds: 400),
+    this.lagStep = const Duration(milliseconds: 10),
+  });
+
+  static const hands = [BodyLandmark.leftWrist, BodyLandmark.rightWrist];
+  static const body = [
+    BodyLandmark.leftShoulder,
+    BodyLandmark.rightShoulder,
+    BodyLandmark.leftElbow,
+    BodyLandmark.rightElbow,
+    BodyLandmark.leftWrist,
+    BodyLandmark.rightWrist,
+    BodyLandmark.leftHip,
+    BodyLandmark.rightHip,
+    BodyLandmark.leftKnee,
+    BodyLandmark.rightKnee,
+    BodyLandmark.leftAnkle,
+    BodyLandmark.rightAnkle,
+  ];
+
+  /// A wrist within this share of the clip's height counts as on target
+  /// (3% ≈ 38 px on a 1280-px-tall clip).
+  final double toleranceShareOfHeight;
+  final Duration minLag;
+  final Duration maxLag;
+  final Duration lagStep;
+
+  /// Null when nothing could be compared (no body drawn or found).
+  TrackingScore? score(
+    ReferenceTrack reference,
+    List<PoseScoreSample> samples, {
+    required int clipWidth,
+    required int clipHeight,
+  }) {
+    double distance(({double x, double y}) a, ({double x, double y}) b) {
+      final dx = (a.x - b.x) * clipWidth;
+      final dy = (a.y - b.y) * clipHeight;
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
+    List<double> errors(List<BodyLandmark> landmarks, Duration shift) => [
+      for (final sample in samples)
+        for (final landmark in landmarks)
+          if (_drawn(sample.shown, landmark) case final drawn?)
+            if (reference.positionOf(landmark, sample.videoTime - shift)
+                case final real?)
+              distance(drawn, real),
+    ];
+
+    // Angles are measured in clip pixels, so the picture's shape counts.
+    final width = clipWidth.toDouble();
+    final height = clipHeight.toDouble();
+    final angleErrors = [
+      for (final sample in samples)
+        for (final angle in BodyAngle.values)
+          if (angle.measure(
+                (landmark) => _drawn(sample.shown, landmark),
+                width: width,
+                height: height,
+              )
+              case final drawn?)
+            if (angle.measure(
+                  (landmark) =>
+                      reference.positionOf(landmark, sample.videoTime),
+                  width: width,
+                  height: height,
+                )
+                case final real?)
+              (drawn - real).abs(),
+    ];
+
+    final handErrors = errors(hands, Duration.zero);
+    if (handErrors.isEmpty) return null;
+    final tolerancePx = toleranceShareOfHeight * clipHeight;
+    return TrackingScore(
+      samples: handErrors.length,
+      handErrorPx: _mean(handErrors),
+      handErrorP95Px: _percentile(handErrors, 0.95),
+      bodyErrorPx: _mean(errors(body, Duration.zero)),
+      handsWithinTolerance:
+          handErrors.where((error) => error <= tolerancePx).length /
+          handErrors.length,
+      lagMs: _bestShift((shift) => _mean(errors(hands, shift))).inMilliseconds,
+      angleErrorDeg: angleErrors.isEmpty ? null : _mean(angleErrors),
+      angleErrorP95Deg: angleErrors.isEmpty
+          ? null
+          : _percentile(angleErrors, 0.95),
+    );
+  }
+
+  Duration _bestShift(double Function(Duration shift) errorAt) {
+    var best = Duration.zero;
+    var bestError = double.infinity;
+    for (var shift = minLag; shift <= maxLag; shift += lagStep) {
+      final error = errorAt(shift);
+      if (error < bestError) {
+        bestError = error;
+        best = shift;
+      }
+    }
+    return best;
+  }
+
+  static ({double x, double y})? _drawn(BodyPose? pose, BodyLandmark landmark) {
+    final point = pose?[landmark];
+    if (point == null || !point.isVisible) return null;
+    return (x: point.x, y: point.y);
+  }
+
+  static double _mean(List<double> values) =>
+      values.isEmpty ? 0 : values.reduce((a, b) => a + b) / values.length;
+
+  static double _percentile(List<double> values, double share) {
+    final sorted = [...values]..sort();
+    final index = ((sorted.length - 1) * share).round();
+    return sorted[index];
+  }
+}

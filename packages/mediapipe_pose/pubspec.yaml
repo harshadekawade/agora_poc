@@ -1,8 +1,8 @@
 name: mediapipe_pose
 description: >-
   Thin, app-owned wrapper over Google's official MediaPipe Pose Landmarker
-  (BlazePose) native SDK. Android only for now; iOS will use Google's Swift
-  package once it is set up on a Mac.
+  (BlazePose) native SDK, on Android and iOS (iOS through Google's
+  MediaPipe CocoaPod; a Swift package is kept beside it for later).
 version: 0.1.0
 publish_to: none
 
@@ -24,6 +24,8 @@ flutter:
     platforms:
       android:
         package: com.qispine.mediapipe_pose
+        pluginClass: MediapipePosePlugin
+      ios:
         pluginClass: MediapipePosePlugin
 
   # Google's BlazePose "lite" model (float16), Apache-2.0. Bundled so pose

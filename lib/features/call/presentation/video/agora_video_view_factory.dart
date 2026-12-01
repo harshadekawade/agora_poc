@@ -27,11 +27,15 @@ class AgoraVideoViewFactory implements CallVideoViewFactory {
     key: ValueKey((uid, fitWholeFrame)),
     controller: VideoViewController.remote(
       rtcEngine: _host.engine,
+      // Shares can sit paused (no new frames): only a Flutter texture rescales
+      // the last frame when the tile is resized. Cameras keep the native view.
+      useFlutterTexture: fitWholeFrame,
       canvas: VideoCanvas(
         uid: uid,
         renderMode: fitWholeFrame
             ? RenderModeType.renderModeFit
             : RenderModeType.renderModeHidden,
+        mirrorMode: VideoMirrorModeType.videoMirrorModeDisabled,
       ),
       connection: RtcConnection(
         channelId: _host.channelId,
@@ -39,4 +43,11 @@ class AgoraVideoViewFactory implements CallVideoViewFactory {
       ),
     ),
   );
+
+  @override
+  Widget localSharedVideo() {
+    final player = _host.videoSharePlayer;
+    if (player == null) return const SizedBox.shrink();
+    return AgoraVideoView(controller: player);
+  }
 }

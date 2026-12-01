@@ -12,6 +12,24 @@ void main() {
   Uint8List raw(Object json) =>
       Uint8List.fromList(utf8.encode(jsonEncode(json)));
 
+  test('a presence with a video uid that is not a number is dropped', () {
+    expect(
+      CallMessageCodec.decode(
+        raw({'v': 1, 't': 'p', 'n': 'Dr', 'r': 'host', 'h': false, 'vs': 'x'}),
+      ),
+      isNull,
+    );
+  });
+
+  test('a presence with a tracked uid that is not a number is dropped', () {
+    expect(
+      CallMessageCodec.decode(
+        raw({'v': 1, 't': 'p', 'n': 'Dr', 'r': 'host', 'h': false, 'tk': 'x'}),
+      ),
+      isNull,
+    );
+  });
+
   test('every message type survives encode → decode', () {
     final presence = roundTrip(
       const PresenceMessage(
@@ -19,6 +37,8 @@ void main() {
         role: ParticipantRole.host,
         isHandRaised: true,
         screenShareUid: 42,
+        videoShareUid: 43,
+        trackedUid: 44,
       ),
     );
     expect(presence, isA<PresenceMessage>());
@@ -27,6 +47,8 @@ void main() {
     expect(presence.role, ParticipantRole.host);
     expect(presence.isHandRaised, isTrue);
     expect(presence.screenShareUid, 42);
+    expect(presence.videoShareUid, 43);
+    expect(presence.trackedUid, 44);
 
     expect(
       (roundTrip(const ChatMessageSent('hi')) as ChatMessageSent).text,
@@ -97,6 +119,24 @@ void main() {
       expect(cleared.values, isNull);
     });
 
+    test('carries how old the pose is, clamped; missing means fresh', () {
+      final values = [for (var i = 0; i < valueCount; i++) i];
+      PoseMessage withAge(int ageMs) =>
+          roundTrip(
+                PoseMessage(
+                  imageWidth: 180,
+                  imageHeight: 320,
+                  values: values,
+                  ageMs: ageMs,
+                ),
+              )!
+              as PoseMessage;
+
+      expect(withAge(85).ageMs, 85);
+      expect(withAge(0).ageMs, 0);
+      expect(withAge(999999).ageMs, PoseMessage.maxAgeMs);
+    });
+
     test('worst case still fits one data-stream message', () {
       const widest = -PoseMessage.coordinateMargin;
       final bytes = CallMessageCodec.encode(
@@ -104,6 +144,7 @@ void main() {
           imageWidth: 99999,
           imageHeight: 99999,
           values: List.filled(valueCount, widest),
+          ageMs: PoseMessage.maxAgeMs,
         ),
       );
       expect(bytes.length, lessThanOrEqualTo(CallMessageCodec.maxBytes));

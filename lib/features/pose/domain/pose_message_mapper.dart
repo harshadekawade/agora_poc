@@ -11,10 +11,12 @@ abstract final class PoseMessageMapper {
     values: null,
   );
 
-  static PoseMessage toMessage(BodyPose pose) {
+  /// [ageMs]: how long ago the camera saw [pose].
+  static PoseMessage toMessage(BodyPose pose, {int ageMs = 0}) {
     return PoseMessage(
       imageWidth: pose.imageWidth,
       imageHeight: pose.imageHeight,
+      ageMs: ageMs,
       values: [
         for (final point in pose.points) ...[
           _coordinate(point.x),

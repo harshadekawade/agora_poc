@@ -16,6 +16,7 @@ import '../../data/agora/agora_engine_host.dart';
 import '../../data/agora/agora_media_effects.dart';
 import '../../data/agora/agora_pip_service.dart';
 import '../../data/agora/agora_pre_call_tests.dart';
+import '../../data/agora/agora_video_share.dart';
 import '../../data/device_call_permissions.dart';
 import '../../data/platform_call_keep_alive.dart';
 import '../../data/shared_prefs_token_store.dart';
@@ -162,8 +163,18 @@ final callCaptureProvider = Provider<CallCapture>(
   (ref) => AgoraCallCapture(ref.watch(agoraEngineHostProvider)),
 );
 
+final videoShareProvider = Provider<VideoShare>(
+  (ref) => AgoraVideoShare(ref.watch(agoraEngineHostProvider)),
+);
+
 /// Raw frames of our own camera, for on-device analysis (pose tracking).
 final cameraFrameSourceProvider = Provider<CameraFrameSource>(
+  (ref) => AgoraCameraFrames(ref.watch(agoraEngineHostProvider)),
+);
+
+/// Raw frames of someone else's video as it arrives, for analysing what we
+/// see of them (the doctor tracking a patient's movement).
+final remoteVideoFrameSourceProvider = Provider<RemoteVideoFrameSource>(
   (ref) => AgoraCameraFrames(ref.watch(agoraEngineHostProvider)),
 );
 

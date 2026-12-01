@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/strings/poc_strings.dart';
+import '../../../pose_lab/presentation/screens/pose_lab_screen.dart';
 import '../providers/call_providers.dart';
 import 'call_screen.dart';
 import 'pre_call_screen.dart';
@@ -34,6 +35,16 @@ class HomeScreen extends ConsumerWidget {
             _StartCallCard(
               onStart: () => Navigator.of(context).push(PreCallScreen.route()),
             ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.accessibility_new),
+              title: const Text(PocStrings.poseLab),
+              subtitle: const Text(PocStrings.poseLabHint),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(PoseLabScreen.route()),
+            ),
+          ),
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),

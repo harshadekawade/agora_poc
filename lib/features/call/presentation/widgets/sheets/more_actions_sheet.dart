@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../../core/strings/poc_strings.dart';
 import '../../../../pose/presentation/providers/pose_providers.dart';
+import '../../../../video_share/presentation/providers/video_share_providers.dart';
 import '../../layout/call_layout_planner.dart';
 import '../../providers/call_providers.dart';
 import '../../state/call_state.dart';
@@ -34,6 +35,12 @@ class MoreActionsSheet extends ConsumerWidget {
       poseTrackingControllerProvider.select((s) => s.isActive),
     );
     final isPoseSupported = ref.watch(isPoseSupportedProvider);
+    final isSharingVideo = ref.watch(
+      videoShareControllerProvider.select((s) => s.isSharing),
+    );
+    final canShareVideo = ref
+        .read(videoShareControllerProvider.notifier)
+        .canShare;
 
     void run(VoidCallback action) {
       Navigator.of(context).pop();
@@ -52,6 +59,15 @@ class MoreActionsSheet extends ConsumerWidget {
         canShareScreen ? () => run(call.toggleScreenShare) : null,
         isActive: state.isScreenSharing,
         note: canShareScreen ? null : PocStrings.shareScreenUnsupported,
+      ),
+      _Action(
+        Icons.video_library_outlined,
+        PocStrings.shareVideo,
+        canShareVideo
+            ? () => run(() => showExerciseLibrarySheet(context))
+            : null,
+        isActive: isSharingVideo,
+        note: canShareVideo ? null : PocStrings.shareVideoDoctorOnly,
       ),
       _Action(
         Icons.back_hand_outlined,
@@ -141,6 +157,19 @@ class MoreActionsSheet extends ConsumerWidget {
             : null,
         isActive: isPoseOn,
         note: isPoseSupported ? null : PocStrings.poseUnsupported,
+      ),
+      _Action(
+        Icons.directions_run,
+        PocStrings.trackMovement,
+        !isPoseSupported || !state.isHost
+            ? null
+            : () => run(() => showTrackMovementSheet(context)),
+        isActive: state.trackedUid != null,
+        note: !isPoseSupported
+            ? PocStrings.poseUnsupported
+            : state.isHost
+            ? null
+            : PocStrings.trackMovementDoctorOnly,
       ),
       _Action(
         Icons.headset_mic_outlined,
