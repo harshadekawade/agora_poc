@@ -350,8 +350,19 @@ class PoseLabController extends Notifier<PoseLabState> {
       'body ${score.bodyErrorPx.round()} px, '
       'angles ${PocStrings.poseLabDegrees(score.angleErrorDeg)} avg, '
       '${PocStrings.poseLabDegrees(score.angleErrorP95Deg)} p95, '
-      'lag ${score.lagMs} ms',
+      'lag ${score.lagMs} ms${_timingCheckLog(score.timingCheck)}',
     );
+  }
+
+  /// Why a clip scores badly: timing, place or size (see [TimingCheck]).
+  static String _timingCheckLog(TimingCheck? check) {
+    if (check == null) return '';
+    final ratio = check.sizeRatio;
+    return ' · check: best shift ${check.bestShiftMs} ms → '
+        '${(check.handsWithinTolerance * 100).round()}% on target, '
+        'hands ${check.handErrorPx.round()} px, '
+        'offset ${check.offsetXPx.round()}/${check.offsetYPx.round()} px, '
+        'size ×${ratio == null ? '–' : ratio.toStringAsFixed(2)}';
   }
 
   Future<void> _release() async {

@@ -10,13 +10,13 @@ void main() {
   const clipHeight = 1000;
   const frameStep = Duration(milliseconds: 40);
 
-  /// Every joint at ([x], 0.5).
-  BodyPose body(double x, {bool isSeen = true}) => BodyPose(
+  /// Every joint at ([x], [y]).
+  BodyPose body(double x, {bool isSeen = true, double y = 0.5}) => BodyPose(
     imageWidth: 500,
     imageHeight: 500,
     points: [
       for (final _ in BodyLandmark.values)
-        PosePoint(x: x, y: 0.5, z: 0, visibility: isSeen ? 0.9 : 0.1),
+        PosePoint(x: x, y: y, z: 0, visibility: isSeen ? 0.9 : 0.1),
     ],
   );
 
@@ -151,6 +151,88 @@ void main() {
     test('no angle to compare: no angle score', () {
       // Every joint on one spot: no angle can be measured.
       expect(score(drawnBehind(Duration.zero)).angleErrorDeg, isNull);
+    });
+  });
+
+  group('timing check', () {
+    /// Like [drawnBehind], starting late enough that the reference has the
+    /// moment [delay] earlier.
+    List<PoseScoreSample> drawnFrom(
+      int startMs,
+      Duration delay, {
+      double dy = 0,
+    }) => [
+      for (var ms = startMs; ms <= 1700; ms += 16)
+        PoseScoreSample(
+          videoTime: Duration(milliseconds: ms),
+          shown: body(realX(Duration(milliseconds: ms) - delay), y: 0.5 + dy),
+        ),
+    ];
+
+    test('finds an offset far beyond the lag window', () {
+      final result = score(drawnFrom(700, const Duration(milliseconds: 600)));
+      final check = result.timingCheck!;
+
+      // The plain score sees only a bad drawing at its widest lag.
+      expect(result.lagMs, 400);
+      expect(result.handsWithinTolerance, 0);
+      // The check sees a good drawing at the wrong time.
+      expect(check.bestShiftMs, 600);
+      expect(check.handsWithinTolerance, 1);
+      expect(check.handErrorPx, closeTo(0, 1e-6));
+      expect(check.offsetXPx, closeTo(0, 1e-6));
+      expect(check.offsetYPx, closeTo(0, 1e-6));
+      // Every joint on one spot: no size to compare.
+      expect(check.sizeRatio, isNull);
+    });
+
+    test('a drawing in the wrong place shows as an offset, not a shift', () {
+      final check = score(drawnFrom(300, Duration.zero, dy: 0.03)).timingCheck!;
+
+      expect(check.bestShiftMs, 0);
+      expect(check.offsetXPx, closeTo(0, 1e-6));
+      // 0.03 of a 1000-px-tall clip, below the body.
+      expect(check.offsetYPx, closeTo(30, 1e-6));
+    });
+
+    test('a drawing at the wrong size shows as a size ratio', () {
+      /// A still body with its joints spread around (0.5, 0.5).
+      BodyPose spreadBody(double scale) => BodyPose(
+        imageWidth: 500,
+        imageHeight: 500,
+        points: [
+          for (final landmark in BodyLandmark.values)
+            PosePoint(
+              x: 0.5 + ((landmark.index % 5) - 2) * 0.02 * scale,
+              y: 0.5 + ((landmark.index % 3) - 1) * 0.02 * scale,
+              z: 0,
+              visibility: 0.9,
+            ),
+        ],
+      );
+      final still = ReferenceTrack([
+        for (var i = 0; i <= 50; i++)
+          ReferenceFrame(at: frameStep * i, pose: spreadBody(1)),
+      ]);
+
+      final check = const PoseScorer()
+          .score(
+            still,
+            [
+              for (var ms = 300; ms <= 1700; ms += 16)
+                PoseScoreSample(
+                  videoTime: Duration(milliseconds: ms),
+                  shown: spreadBody(2),
+                ),
+            ],
+            clipWidth: clipWidth,
+            clipHeight: clipHeight,
+          )!
+          .timingCheck!;
+
+      expect(check.sizeRatio, closeTo(2, 1e-6));
+      // A still body matches equally at every shift: no shift is claimed.
+      expect(check.bestShiftMs, 0);
     });
   });
 

@@ -31,6 +31,7 @@ class TrackingScore {
     required this.lagMs,
     this.angleErrorDeg,
     this.angleErrorP95Deg,
+    this.timingCheck,
   });
 
   /// Moments compared (where both the drawing and the reference had the
@@ -60,6 +61,47 @@ class TrackingScore {
 
   /// 95th percentile of the angle differences.
   final double? angleErrorP95Deg;
+
+  /// A wider search for what goes wrong when a clip scores badly.
+  final TimingCheck? timingCheck;
+}
+
+/// Tells a timing problem from a position or size problem: the reference
+/// is shifted much further than [TrackingScore.lagMs] looks, and at the
+/// best shift the drawn body is compared with the real one in place and
+/// in size.
+@immutable
+class TimingCheck {
+  const TimingCheck({
+    required this.bestShiftMs,
+    required this.handsWithinTolerance,
+    required this.handErrorPx,
+    required this.offsetXPx,
+    required this.offsetYPx,
+    this.sizeRatio,
+  });
+
+  /// The shift of the reference that matches the drawn wrists best.
+  /// Positive: the drawing is behind the video.
+  final int bestShiftMs;
+
+  /// 0–1 of wrists on target at [bestShiftMs]. High while the plain score
+  /// is low: the drawing follows the body, but at the wrong time.
+  final double handsWithinTolerance;
+
+  /// Average wrist distance at [bestShiftMs].
+  final double handErrorPx;
+
+  /// Average signed gap of the drawn body joints from the real ones at
+  /// [bestShiftMs] (positive: right of / below the body). Far from 0: the
+  /// drawing sits in the wrong place (crop or fit).
+  final double offsetXPx;
+  final double offsetYPx;
+
+  /// Drawn body size ÷ real (the joints' spread around their centre) at
+  /// [bestShiftMs]. Far from 1: the drawing is scaled wrong. Null when the
+  /// body had no spread to compare.
+  final double? sizeRatio;
 }
 
 /// Scores a live pass against the [ReferenceTrack] of the same clip.
@@ -71,6 +113,8 @@ class PoseScorer {
     this.minLag = const Duration(milliseconds: -100),
     this.maxLag = const Duration(milliseconds: 400),
     this.lagStep = const Duration(milliseconds: 10),
+    this.timingCheckRange = const Duration(milliseconds: 1500),
+    this.timingCheckStep = const Duration(milliseconds: 20),
   });
 
   static const hands = [BodyLandmark.leftWrist, BodyLandmark.rightWrist];
@@ -95,6 +139,11 @@ class PoseScorer {
   final Duration minLag;
   final Duration maxLag;
   final Duration lagStep;
+
+  /// [TimingCheck] looks this far either way: about two jumping-jack
+  /// cycles, so an offset of up to a whole cycle shows.
+  final Duration timingCheckRange;
+  final Duration timingCheckStep;
 
   /// Null when nothing could be compared (no body drawn or found).
   TrackingScore? score(
@@ -151,18 +200,100 @@ class PoseScorer {
       handsWithinTolerance:
           handErrors.where((error) => error <= tolerancePx).length /
           handErrors.length,
-      lagMs: _bestShift((shift) => _mean(errors(hands, shift))).inMilliseconds,
+      lagMs: _bestShift(
+        (shift) => _mean(errors(hands, shift)),
+        from: minLag,
+        to: maxLag,
+        step: lagStep,
+      ).inMilliseconds,
       angleErrorDeg: angleErrors.isEmpty ? null : _mean(angleErrors),
       angleErrorP95Deg: angleErrors.isEmpty
           ? null
           : _percentile(angleErrors, 0.95),
+      timingCheck: _timingCheck(
+        reference,
+        samples,
+        handErrorsAt: (shift) => errors(hands, shift),
+        tolerancePx: tolerancePx,
+        clipWidth: clipWidth,
+        clipHeight: clipHeight,
+      ),
     );
   }
 
-  Duration _bestShift(double Function(Duration shift) errorAt) {
+  TimingCheck _timingCheck(
+    ReferenceTrack reference,
+    List<PoseScoreSample> samples, {
+    required List<double> Function(Duration shift) handErrorsAt,
+    required double tolerancePx,
+    required int clipWidth,
+    required int clipHeight,
+  }) {
+    final shift = _bestShift(
+      (shift) => _mean(handErrorsAt(shift)),
+      from: -timingCheckRange,
+      to: timingCheckRange,
+      step: timingCheckStep,
+    );
+    final handErrors = handErrorsAt(shift);
+
+    // The body joints seen in both, per moment, in clip pixels.
+    ({double x, double y}) inPixels(({double x, double y}) point) =>
+        (x: point.x * clipWidth, y: point.y * clipHeight);
+    final moments = [
+      for (final sample in samples)
+        [
+          for (final landmark in body)
+            if (_drawn(sample.shown, landmark) case final drawn?)
+              if (reference.positionOf(landmark, sample.videoTime - shift)
+                  case final real?)
+                (drawn: inPixels(drawn), real: inPixels(real)),
+        ],
+    ];
+    final pairs = moments.expand((pairs) => pairs).toList();
+    final sizeRatios = [
+      for (final pairs in moments)
+        if (pairs.length >= 2)
+          if (_spread([for (final p in pairs) p.real]) case final real
+              when real > 0)
+            _spread([for (final p in pairs) p.drawn]) / real,
+    ];
+
+    return TimingCheck(
+      bestShiftMs: shift.inMilliseconds,
+      handsWithinTolerance: handErrors.isEmpty
+          ? 0
+          : handErrors.where((error) => error <= tolerancePx).length /
+                handErrors.length,
+      handErrorPx: _mean(handErrors),
+      offsetXPx: _mean([for (final p in pairs) p.drawn.x - p.real.x]),
+      offsetYPx: _mean([for (final p in pairs) p.drawn.y - p.real.y]),
+      sizeRatio: sizeRatios.isEmpty ? null : _mean(sizeRatios),
+    );
+  }
+
+  /// Average distance of [points] from their centre.
+  static double _spread(List<({double x, double y})> points) {
+    final centreX = _mean([for (final p in points) p.x]);
+    final centreY = _mean([for (final p in points) p.y]);
+    return _mean([
+      for (final p in points)
+        math.sqrt(math.pow(p.x - centreX, 2) + math.pow(p.y - centreY, 2)),
+    ]);
+  }
+
+  Duration _bestShift(
+    double Function(Duration shift) errorAt, {
+    required Duration from,
+    required Duration to,
+    required Duration step,
+  }) {
+    // No shift unless another one is really better (a tie stays at zero).
     var best = Duration.zero;
-    var bestError = double.infinity;
-    for (var shift = minLag; shift <= maxLag; shift += lagStep) {
+    var bestError = from <= Duration.zero && Duration.zero <= to
+        ? errorAt(Duration.zero)
+        : double.infinity;
+    for (var shift = from; shift <= to; shift += step) {
       final error = errorAt(shift);
       if (error < bestError) {
         bestError = error;
