@@ -44,6 +44,12 @@ PODS:
   - Flutter (1.0.0)
   - iris_method_channel (0.0.1):
     - Flutter
+  - mediapipe_pose (0.1.0):
+    - Flutter
+    - MediaPipeTasksVision (= 1.0.1)
+  - MediaPipeTasksCommon (1.0.1)
+  - MediaPipeTasksVision (1.0.1):
+    - MediaPipeTasksCommon (= 1.0.1)
   - permission_handler_apple (9.4.8):
     - Flutter
   - shared_preferences_foundation (0.0.1):
@@ -54,6 +60,7 @@ DEPENDENCIES:
   - agora_rtc_engine (from `.symlinks/plugins/agora_rtc_engine/ios`)
   - Flutter (from `Flutter`)
   - iris_method_channel (from `.symlinks/plugins/iris_method_channel/ios`)
+  - mediapipe_pose (from `.symlinks/plugins/mediapipe_pose/ios`)
   - permission_handler_apple (from `.symlinks/plugins/permission_handler_apple/ios`)
   - shared_preferences_foundation (from `.symlinks/plugins/shared_preferences_foundation/darwin`)
 
@@ -62,6 +69,8 @@ SPEC REPOS:
     - AgoraInfra_iOS
     - AgoraIrisRTC_iOS
     - AgoraRtcEngine_iOS
+    - MediaPipeTasksCommon
+    - MediaPipeTasksVision
 
 EXTERNAL SOURCES:
   agora_rtc_engine:
@@ -70,6 +79,8 @@ EXTERNAL SOURCES:
     :path: Flutter
   iris_method_channel:
     :path: ".symlinks/plugins/iris_method_channel/ios"
+  mediapipe_pose:
+    :path: ".symlinks/plugins/mediapipe_pose/ios"
   permission_handler_apple:
     :path: ".symlinks/plugins/permission_handler_apple/ios"
   shared_preferences_foundation:
@@ -82,9 +93,12 @@ SPEC CHECKSUMS:
   AgoraRtcEngine_iOS: 2ac3c06dd68eff8e895b5529e59a10a05da63878
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
   iris_method_channel: 7d661cf3259b3009ae423508470dbeb9374446ee
+  mediapipe_pose: d9b5ad133e023bf08bb50db6d67743473e1888ec
+  MediaPipeTasksCommon: 5af85c4787f525f79bd6accc2af0c77e9d5e8767
+  MediaPipeTasksVision: 26ff1166d73557797e651db62f26de0127e83fe0
   permission_handler_apple: 92d754bbaa7361d436db2d6c3c1c2a0fdcec462e
   shared_preferences_foundation: 7036424c3d8ec98dfe75ff1667cb0cd531ec82bb
 
-PODFILE CHECKSUM: 6f9d6895b98754277fb6aa6bd297fe70aaf718e8
+PODFILE CHECKSUM: 54c2d07fd2477c0f8054b493321a77695cb25092
 
 COCOAPODS: 1.16.2
