@@ -85,7 +85,7 @@ class TrackedPoseController extends Notifier<PoseTrackingState> {
 
     state = const PoseTrackingState(status: PoseTrackingStatus.starting);
     final settings = ref.read(poseSettingsProvider);
-    final opened = await _open(settings.processor, generation);
+    final opened = await _open(settings.processor, settings.model, generation);
     if (opened == null) return;
     final (detector, processor) = opened;
     if (!ref.mounted || generation != _generation) {
@@ -105,10 +105,15 @@ class TrackedPoseController extends Notifier<PoseTrackingState> {
       onError: _onDetectError,
     );
     _reportTimer = Timer.periodic(_reportInterval, (_) => _report());
-    state = state.copyWith(status: PoseTrackingStatus.on, processor: processor);
+    state = state.copyWith(
+      status: PoseTrackingStatus.on,
+      processor: processor,
+      model: settings.model,
+    );
     final name = ref.read(callControllerProvider).nameOfUid(uid);
     _log(
-      'Movement tracking: $name, model on ${processor.name.toUpperCase()}, '
+      'Movement tracking: $name, ${settings.model.name} model on '
+      '${processor.name.toUpperCase()}, '
       'max ${settings.maxDetectionsPerSecond}/s',
     );
   }
@@ -117,12 +122,14 @@ class TrackedPoseController extends Notifier<PoseTrackingState> {
   /// neither works or another person was chosen meanwhile.
   Future<(PoseDetector, PoseProcessor)?> _open(
     PoseProcessor preferred,
+    PoseModel model,
     int generation,
   ) async {
     try {
       return await openPoseDetector(
         ref.read(poseDetectorFactoryProvider),
         preferred,
+        model: model,
         onFailed: (processor, error) {
           if (ref.mounted) {
             _log(

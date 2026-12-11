@@ -19,19 +19,21 @@ final poseClockProvider = Provider<PoseClock>((ref) {
 
 final poseDetectorFactoryProvider = Provider<PoseDetectorFactory>(
   (ref) =>
-      (processor) => MediaPipePoseDetector(
+      (processor, model) => MediaPipePoseDetector(
         delegate: switch (processor) {
           PoseProcessor.gpu => MediaPipeDelegate.gpu,
           PoseProcessor.cpu => MediaPipeDelegate.cpu,
         },
+        model: model,
       ),
 );
 
 /// Whether this platform can run pose tracking at all (Android and iOS),
 /// without loading a model.
 final isPoseSupportedProvider = Provider<bool>(
-  (ref) =>
-      ref.watch(poseDetectorFactoryProvider)(PoseProcessor.cpu).isSupported,
+  (ref) => ref
+      .watch(poseDetectorFactoryProvider)(PoseProcessor.cpu, PoseModel.lite)
+      .isSupported,
 );
 
 final poseSettingsProvider =

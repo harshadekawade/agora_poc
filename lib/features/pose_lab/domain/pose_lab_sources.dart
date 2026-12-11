@@ -38,6 +38,7 @@ abstract interface class PoseVideoAnalyser {
   Future<ReferenceTrack> analyse(
     String path, {
     required PoseProcessor processor,
+    required PoseModel model,
     required void Function(double progress) onProgress,
     required bool Function() isCancelled,
   });

@@ -27,8 +27,9 @@ void main() {
     h = CallTestHarness(
       extraOverrides: [
         cameraFrameSourceProvider.overrideWithValue(frames),
-        poseDetectorFactoryProvider.overrideWithValue((processor) {
+        poseDetectorFactoryProvider.overrideWithValue((processor, model) {
           detector.requested.add(processor);
+          detector.requestedModels.add(model);
           return detector;
         }),
       ],
@@ -172,6 +173,28 @@ void main() {
     expect(detector.requested.last, PoseProcessor.cpu);
     expect(state().status, PoseTrackingStatus.on);
     expect(state().processor, PoseProcessor.cpu);
+  });
+
+  test('loads the lite model by default', () async {
+    setUpWith(FakeDetector());
+    await toggle();
+
+    expect(detector.requestedModels.last, PoseModel.lite);
+    expect(state().model, PoseModel.lite);
+  });
+
+  test('changing the model while on restarts with it', () async {
+    setUpWith(FakeDetector());
+    await toggle();
+
+    h.container.read(poseSettingsProvider.notifier).setModel(PoseModel.heavy);
+    await settle();
+    await settle();
+
+    expect(detector.closes, 1);
+    expect(detector.requestedModels.last, PoseModel.heavy);
+    expect(state().status, PoseTrackingStatus.on);
+    expect(state().model, PoseModel.heavy);
   });
 
   test('switching smoothing only changes the drawing: the model keeps '

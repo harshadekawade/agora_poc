@@ -4,6 +4,25 @@ import 'package:flutter/services.dart';
 /// Where the model runs.
 enum MediaPipeDelegate { cpu, gpu }
 
+/// Google's three BlazePose models, all bundled. They find the same 33
+/// landmarks; bigger is more accurate on hard angles but slower per frame.
+enum MediaPipeModel {
+  /// ~5.8 MB: fastest, made for live video on phones.
+  lite('pose_landmarker_lite.task'),
+
+  /// ~9.4 MB: better on side views and partly hidden limbs.
+  full('pose_landmarker_full.task'),
+
+  /// ~30.7 MB: most accurate, usually too slow for live video.
+  heavy('pose_landmarker_heavy.task');
+
+  const MediaPipeModel(this._fileName);
+
+  final String _fileName;
+
+  String get _asset => 'packages/mediapipe_pose/assets/$_fileName';
+}
+
 /// One image frame in I420 (YUV 4:2:0, three planes).
 @immutable
 class I420Frame {
@@ -69,8 +88,6 @@ class MediaPipePose {
   MediaPipePose._(this._handle);
 
   static const _channel = MethodChannel('qispine/mediapipe_pose');
-  static const _modelAsset =
-      'packages/mediapipe_pose/assets/pose_landmarker_lite.task';
 
   final int _handle;
   bool _isClosed = false;
@@ -85,13 +102,14 @@ class MediaPipePose {
   /// false, and [PlatformException] if the model cannot be created.
   static Future<MediaPipePose> open({
     MediaPipeDelegate delegate = MediaPipeDelegate.cpu,
+    MediaPipeModel model = MediaPipeModel.lite,
     double minConfidence = 0.5,
   }) async {
     if (!isSupported) {
       throw UnsupportedError('MediaPipe pose runs on Android and iOS only');
     }
     final handle = await _channel.invokeMethod<int>('open', {
-      'modelAsset': _modelAsset,
+      'modelAsset': model._asset,
       'delegate': delegate.name,
       'minConfidence': minConfidence,
     });
@@ -172,6 +190,7 @@ class MediaPipeVideoAnalysis {
   static Future<MediaPipeVideoAnalysis> open(
     String path, {
     MediaPipeDelegate delegate = MediaPipeDelegate.cpu,
+    MediaPipeModel model = MediaPipeModel.lite,
     double minConfidence = 0.5,
   }) async {
     if (!MediaPipePose.isSupported) {
@@ -179,7 +198,7 @@ class MediaPipeVideoAnalysis {
     }
     final reply = await _channel.invokeMapMethod<String, Object?>('openVideo', {
       'path': path,
-      'modelAsset': MediaPipePose._modelAsset,
+      'modelAsset': model._asset,
       'delegate': delegate.name,
       'minConfidence': minConfidence,
     });

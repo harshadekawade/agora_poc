@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/strings/poc_strings.dart';
 import '../../../call/presentation/providers/call_providers.dart';
 import '../controllers/pose_tracking_state.dart';
+import '../pose_labels.dart';
 import '../providers/pose_providers.dart';
 import 'skeleton_view.dart';
 
@@ -62,14 +63,14 @@ class PoseStatsChip extends ConsumerWidget {
     final text = switch (tracking.status) {
       PoseTrackingStatus.starting => PocStrings.poseLoading,
       _ when isTracked => PocStrings.trackingStats(
-        processor: tracking.processor?.name.toUpperCase() ?? '',
+        processor: tracking.engineLabel,
         perSecond: tracking.detectionsPerSecond,
         inferenceMs: tracking.averageInferenceMs.round(),
         latencyMs: tracking.averageLatencyMs.round(),
         isBodyFound: tracking.pose != null,
       ),
       _ => PocStrings.poseStats(
-        processor: tracking.processor?.name.toUpperCase() ?? '',
+        processor: tracking.engineLabel,
         perSecond: tracking.detectionsPerSecond,
         inferenceMs: tracking.averageInferenceMs.round(),
         latencyMs: tracking.averageLatencyMs.round(),

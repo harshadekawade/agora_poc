@@ -63,6 +63,7 @@ class FakeDetector implements PoseDetector {
   /// Processors whose open() throws (e.g. a GPU that cannot run the model).
   final Set<PoseProcessor> failingProcessors;
   final requested = <PoseProcessor>[];
+  final requestedModels = <PoseModel>[];
   int opens = 0;
   int closes = 0;
   int detections = 0;

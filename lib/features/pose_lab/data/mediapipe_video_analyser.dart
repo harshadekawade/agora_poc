@@ -1,5 +1,6 @@
 import 'package:mediapipe_pose/mediapipe_pose.dart';
 
+import '../../pose/data/mediapipe_pose_detector.dart';
 import '../../pose/domain/body_pose.dart';
 import '../../pose/domain/pose_detector.dart';
 import '../domain/pose_lab_sources.dart';
@@ -16,6 +17,7 @@ class MediaPipeVideoAnalyser implements PoseVideoAnalyser {
   Future<ReferenceTrack> analyse(
     String path, {
     required PoseProcessor processor,
+    required PoseModel model,
     required void Function(double progress) onProgress,
     required bool Function() isCancelled,
   }) async {
@@ -25,6 +27,7 @@ class MediaPipeVideoAnalyser implements PoseVideoAnalyser {
         PoseProcessor.gpu => MediaPipeDelegate.gpu,
         PoseProcessor.cpu => MediaPipeDelegate.cpu,
       },
+      model: mediaPipeModelFor(model),
     );
     final frames = <ReferenceFrame>[];
     try {

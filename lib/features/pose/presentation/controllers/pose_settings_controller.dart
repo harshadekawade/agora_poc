@@ -9,6 +9,7 @@ import '../../domain/pose_detector.dart';
 class PoseSettings {
   const PoseSettings({
     this.processor = PoseProcessor.gpu,
+    this.model = PoseModel.lite,
     this.maxDetectionsPerSecond = defaultRate,
     this.isSmoothed = true,
     this.areAnglesShown = false,
@@ -24,6 +25,10 @@ class PoseSettings {
   /// GPU by default: on the SM-M055F it took the app from ~108% CPU to
   /// ~225%, against ~415% on the CPU (2026-11-28).
   final PoseProcessor processor;
+
+  /// Lite by default: the only one fast enough for live video on mid-range
+  /// phones; full and heavy are here to compare accuracy against speed.
+  final PoseModel model;
   final int maxDetectionsPerSecond;
 
   /// Smooth and predict the drawn skeleton (see PoseMotion). Off draws each
@@ -42,15 +47,18 @@ class PoseSettings {
   /// frame loop restarted (drawing changes do not).
   bool needsRestartFrom(PoseSettings other) =>
       other.processor != processor ||
+      other.model != model ||
       other.maxDetectionsPerSecond != maxDetectionsPerSecond;
 
   PoseSettings copyWith({
     PoseProcessor? processor,
+    PoseModel? model,
     int? maxDetectionsPerSecond,
     bool? isSmoothed,
     bool? areAnglesShown,
   }) => PoseSettings(
     processor: processor ?? this.processor,
+    model: model ?? this.model,
     maxDetectionsPerSecond:
         maxDetectionsPerSecond ?? this.maxDetectionsPerSecond,
     isSmoothed: isSmoothed ?? this.isSmoothed,
@@ -61,6 +69,7 @@ class PoseSettings {
   bool operator ==(Object other) =>
       other is PoseSettings &&
       other.processor == processor &&
+      other.model == model &&
       other.maxDetectionsPerSecond == maxDetectionsPerSecond &&
       other.isSmoothed == isSmoothed &&
       other.areAnglesShown == areAnglesShown;
@@ -68,6 +77,7 @@ class PoseSettings {
   @override
   int get hashCode => Object.hash(
     processor,
+    model,
     maxDetectionsPerSecond,
     isSmoothed,
     areAnglesShown,
@@ -80,6 +90,8 @@ class PoseSettingsController extends Notifier<PoseSettings> {
 
   void setProcessor(PoseProcessor processor) =>
       state = state.copyWith(processor: processor);
+
+  void setModel(PoseModel model) => state = state.copyWith(model: model);
 
   void setMaxDetectionsPerSecond(int rate) {
     if (rate <= 0) throw ArgumentError.value(rate, 'rate', 'must be > 0');

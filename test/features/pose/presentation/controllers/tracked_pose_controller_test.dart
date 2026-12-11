@@ -35,8 +35,9 @@ void main() {
     h = CallTestHarness(
       extraOverrides: [
         remoteVideoFrameSourceProvider.overrideWithValue(frames),
-        poseDetectorFactoryProvider.overrideWithValue((processor) {
+        poseDetectorFactoryProvider.overrideWithValue((processor, model) {
           detector.requested.add(processor);
+          detector.requestedModels.add(model);
           return detector;
         }),
       ],

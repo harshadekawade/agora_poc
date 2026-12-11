@@ -40,6 +40,7 @@ class PoseLabResult {
   const PoseLabResult({
     required this.clip,
     required this.processor,
+    required this.model,
     required this.drawings,
     required this.detections,
     required this.playedFor,
@@ -48,6 +49,7 @@ class PoseLabResult {
 
   final PoseTestClip clip;
   final PoseProcessor processor;
+  final PoseModel model;
 
   /// In the order they were set up; raw first.
   final List<PoseLabDrawingScore> drawings;

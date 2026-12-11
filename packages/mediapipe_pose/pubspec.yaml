@@ -28,8 +28,14 @@ flutter:
       ios:
         pluginClass: MediapipePosePlugin
 
-  # Google's BlazePose "lite" model (float16), Apache-2.0. Bundled so pose
-  # tracking works offline. SHA-256:
-  # 59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+  # Google's BlazePose models (float16), Apache-2.0, from
+  # storage.googleapis.com/mediapipe-models/pose_landmarker/. All three are
+  # bundled so pose tracking works offline and testers can compare them
+  # (heavy alone adds ~30 MB to every APK). SHA-256:
+  # lite  59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+  # full  4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad
+  # heavy 64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b
   assets:
     - assets/pose_landmarker_lite.task
+    - assets/pose_landmarker_full.task
+    - assets/pose_landmarker_heavy.task

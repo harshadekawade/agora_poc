@@ -4,12 +4,24 @@ import '../../call/domain/camera_frames.dart';
 import '../domain/body_pose.dart';
 import '../domain/pose_detector.dart';
 
-/// [PoseDetector] backed by Google's MediaPipe Pose Landmarker (BlazePose
-/// lite) through the app-owned `mediapipe_pose` plugin (Adapter pattern).
+/// The plugin's model for [model], so the domain stays free of MediaPipe
+/// types. Shared by the live detector and the Pose Lab reference pass.
+MediaPipeModel mediaPipeModelFor(PoseModel model) => switch (model) {
+  PoseModel.lite => MediaPipeModel.lite,
+  PoseModel.full => MediaPipeModel.full,
+  PoseModel.heavy => MediaPipeModel.heavy,
+};
+
+/// [PoseDetector] backed by Google's MediaPipe Pose Landmarker (BlazePose)
+/// through the app-owned `mediapipe_pose` plugin (Adapter pattern).
 class MediaPipePoseDetector implements PoseDetector {
-  MediaPipePoseDetector({this.delegate = MediaPipeDelegate.cpu});
+  MediaPipePoseDetector({
+    this.delegate = MediaPipeDelegate.cpu,
+    this.model = PoseModel.lite,
+  });
 
   final MediaPipeDelegate delegate;
+  final PoseModel model;
   MediaPipePose? _pose;
 
   @override
@@ -17,7 +29,10 @@ class MediaPipePoseDetector implements PoseDetector {
 
   @override
   Future<void> open() async {
-    _pose ??= await MediaPipePose.open(delegate: delegate);
+    _pose ??= await MediaPipePose.open(
+      delegate: delegate,
+      model: mediaPipeModelFor(model),
+    );
   }
 
   @override

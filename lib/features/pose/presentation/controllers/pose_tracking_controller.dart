@@ -75,7 +75,7 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     state = const PoseTrackingState(status: PoseTrackingStatus.starting);
     final settings = ref.read(poseSettingsProvider);
     final openWatch = Stopwatch()..start();
-    final opened = await _openWithFallback(settings.processor);
+    final opened = await _openWithFallback(settings.processor, settings.model);
     if (opened == null) return;
     final (detector, processor) = opened;
     // Turned off (or disposed) while the model was loading.
@@ -85,7 +85,8 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
     }
     _detector = detector;
     _log(
-      'Pose: model loaded on ${processor.name.toUpperCase()} in '
+      'Pose: ${settings.model.name} model loaded on '
+      '${processor.name.toUpperCase()} in '
       '${openWatch.elapsedMilliseconds} ms, '
       'max ${settings.maxDetectionsPerSecond}/s',
     );
@@ -99,7 +100,11 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
       onError: _onDetectError,
     );
     _reportTimer = Timer.periodic(_reportInterval, (_) => _report());
-    state = state.copyWith(status: PoseTrackingStatus.on, processor: processor);
+    state = state.copyWith(
+      status: PoseTrackingStatus.on,
+      processor: processor,
+      model: settings.model,
+    );
     _callController.setOwnPoseTracking(true);
   }
 
@@ -122,11 +127,13 @@ class PoseTrackingController extends Notifier<PoseTrackingState> {
   /// state, if neither works.
   Future<(PoseDetector, PoseProcessor)?> _openWithFallback(
     PoseProcessor preferred,
+    PoseModel model,
   ) async {
     try {
       return await openPoseDetector(
         ref.read(poseDetectorFactoryProvider),
         preferred,
+        model: model,
         onFailed: (processor, error) {
           if (ref.mounted) {
             _log('Pose: ${processor.name.toUpperCase()} failed: $error');

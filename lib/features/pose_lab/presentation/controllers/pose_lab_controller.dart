@@ -117,10 +117,12 @@ class PoseLabController extends Notifier<PoseLabState> {
           .read(testClipFilesProvider)
           .localPathFor(clip.videoUrl);
       if (!_isCurrent(run)) return;
-      final processor = ref.read(poseSettingsProvider).processor;
-      final reference = await _referenceFor(clip, path, processor, run);
+      final settings = ref.read(poseSettingsProvider);
+      final processor = settings.processor;
+      final model = settings.model;
+      final reference = await _referenceFor(clip, path, processor, model, run);
       if (reference == null || !_isCurrent(run)) return;
-      await _play(clip, path, reference, processor, run);
+      await _play(clip, path, reference, processor, model, run);
     } catch (error) {
       if (!_isCurrent(run)) return;
       state = state.copyWith(phase: PoseLabPhase.failed, failure: '$error');
@@ -151,10 +153,13 @@ class PoseLabController extends Notifier<PoseLabState> {
     PoseTestClip clip,
     String path,
     PoseProcessor processor,
+    PoseModel model,
     int run,
   ) async {
     final cache = ref.read(referenceTrackCacheProvider);
-    final key = '${clip.id}/${processor.name}';
+    // The reference runs the same model as the live pass, so the score
+    // measures drawing and timing, not one model against another.
+    final key = '${clip.id}/${processor.name}/${model.name}';
     final cached = cache[key];
     if (cached != null) return cached;
     state = state.copyWith(phase: PoseLabPhase.analysing, progress: 0);
@@ -164,6 +169,7 @@ class PoseLabController extends Notifier<PoseLabState> {
         .analyse(
           path,
           processor: processor,
+          model: model,
           onProgress: (progress) {
             if (_isCurrent(run)) state = state.copyWith(progress: progress);
           },
@@ -185,11 +191,13 @@ class PoseLabController extends Notifier<PoseLabState> {
     String path,
     ReferenceTrack reference,
     PoseProcessor preferred,
+    PoseModel model,
     int run,
   ) async {
     final (detector, processor) = await openPoseDetector(
       ref.read(poseDetectorFactoryProvider),
       preferred,
+      model: model,
       onFailed: (processor, error) =>
           _log('Pose lab: ${processor.name.toUpperCase()} failed: $error'),
     );
@@ -226,6 +234,7 @@ class PoseLabController extends Notifier<PoseLabState> {
         _finish(
           clip: clip,
           processor: processor,
+          model: model,
           reference: reference,
           samples: samples,
           rhythms: rhythms,
@@ -239,7 +248,10 @@ class PoseLabController extends Notifier<PoseLabState> {
 
     // Started first: the player (its frames and its view) exists only once a
     // clip is opened.
-    _log('Pose lab: playing ${clip.title}, model on ${processor.name}');
+    _log(
+      'Pose lab: playing ${clip.title}, ${model.name} model on '
+      '${processor.name}',
+    );
     await player.play(path);
     if (!_isCurrent(run)) return;
     state = state.copyWith(phase: PoseLabPhase.playing, sample: () => null);
@@ -319,6 +331,7 @@ class PoseLabController extends Notifier<PoseLabState> {
   Future<void> _finish({
     required PoseTestClip clip,
     required PoseProcessor processor,
+    required PoseModel model,
     required ReferenceTrack reference,
     required List<List<PoseScoreSample>> samples,
     required List<_RhythmStats> rhythms,
@@ -335,6 +348,7 @@ class PoseLabController extends Notifier<PoseLabState> {
     final result = PoseLabResult(
       clip: clip,
       processor: processor,
+      model: model,
       drawings: [
         for (var i = 0; i < _drawings.length; i++)
           PoseLabDrawingScore(

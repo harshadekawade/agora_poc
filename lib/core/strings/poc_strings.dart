@@ -196,6 +196,13 @@ abstract final class PocStrings {
   static const poseSettings = 'Pose (test)';
   static const poseOnGpu = 'GPU';
   static const poseOnCpu = 'CPU';
+  static const poseModelLite = 'Lite';
+  static const poseModelFull = 'Full';
+  static const poseModelHeavy = 'Heavy';
+  static String poseEngine({
+    required String processor,
+    required String model,
+  }) => '$processor · $model';
   static String posePerSecond(int rate) => '$rate/s';
   static const poseSmoothed = 'Smooth + predict';
   static const poseAnglesShown = 'Angles';

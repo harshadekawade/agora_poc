@@ -4,10 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/strings/poc_strings.dart';
 import '../../domain/pose_detector.dart';
 import '../controllers/pose_settings_controller.dart';
+import '../pose_labels.dart';
 import '../providers/pose_providers.dart';
 
-/// GPU/CPU, rate and smoothing knobs for testing pose tracking on different
-/// phones.
+/// GPU/CPU, model, rate and smoothing knobs for testing pose tracking on
+/// different phones.
 /// Hidden where pose tracking is not supported.
 class PoseSettingsSection extends ConsumerWidget {
   const PoseSettingsSection({super.key});
@@ -45,6 +46,15 @@ class PoseSettingsSection extends ConsumerWidget {
                 selected: {settings.processor},
                 onSelectionChanged: (selection) =>
                     controller.setProcessor(selection.single),
+              ),
+              SegmentedButton<PoseModel>(
+                segments: [
+                  for (final model in PoseModel.values)
+                    ButtonSegment(value: model, label: Text(model.label)),
+                ],
+                selected: {settings.model},
+                onSelectionChanged: (selection) =>
+                    controller.setModel(selection.single),
               ),
               SegmentedButton<int>(
                 segments: [

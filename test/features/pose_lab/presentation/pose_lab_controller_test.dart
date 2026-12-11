@@ -47,6 +47,7 @@ class _FakeFiles implements TestClipFiles {
 
 class _FakeAnalyser implements PoseVideoAnalyser {
   int runs = 0;
+  final models = <PoseModel>[];
 
   /// When set, analyse() waits on it (a slow reference pass).
   Completer<void>? gate;
@@ -55,10 +56,12 @@ class _FakeAnalyser implements PoseVideoAnalyser {
   Future<ReferenceTrack> analyse(
     String path, {
     required PoseProcessor processor,
+    required PoseModel model,
     required void Function(double progress) onProgress,
     required bool Function() isCancelled,
   }) async {
     runs++;
+    models.add(model);
     onProgress(0.5);
     await gate?.future;
     return ReferenceTrack([
@@ -98,8 +101,9 @@ void main() {
         testClipPlayerProvider.overrideWithValue(player),
         testClipFilesProvider.overrideWithValue(_FakeFiles()),
         poseVideoAnalyserProvider.overrideWithValue(analyser),
-        poseDetectorFactoryProvider.overrideWithValue((processor) {
+        poseDetectorFactoryProvider.overrideWithValue((processor, model) {
           detector.requested.add(processor);
+          detector.requestedModels.add(model);
           return detector;
         }),
       ],
@@ -131,6 +135,20 @@ void main() {
 
     expect(analyser.runs, 1);
   });
+
+  test(
+    'a different model gets its own reference pass, on that model',
+    () async {
+      await controller().run(clip);
+      await settleAll();
+      h.container.read(poseSettingsProvider.notifier).setModel(PoseModel.full);
+      await controller().run(clip);
+      await settleAll();
+
+      expect(analyser.models, [PoseModel.lite, PoseModel.full]);
+      expect(detector.requestedModels.last, PoseModel.full);
+    },
+  );
 
   test('a full run ends with both drawings scored', () async {
     await controller().run(clip);

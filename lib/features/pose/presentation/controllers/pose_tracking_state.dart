@@ -15,6 +15,7 @@ class PoseTrackingState {
     this.averageLatencyMs = 0,
     this.failureDetail,
     this.processor,
+    this.model,
   });
 
   final PoseTrackingStatus status;
@@ -36,6 +37,9 @@ class PoseTrackingState {
   /// Where the model is running (after any GPU → CPU fallback).
   final PoseProcessor? processor;
 
+  /// The model loaded, shown beside [processor] so testers can compare.
+  final PoseModel? model;
+
   BodyPose? get pose => sample?.pose;
 
   bool get isActive =>
@@ -48,6 +52,7 @@ class PoseTrackingState {
     double? averageInferenceMs,
     double? averageLatencyMs,
     PoseProcessor? processor,
+    PoseModel? model,
   }) => PoseTrackingState(
     status: status ?? this.status,
     sample: sample != null ? sample() : this.sample,
@@ -56,5 +61,6 @@ class PoseTrackingState {
     averageLatencyMs: averageLatencyMs ?? this.averageLatencyMs,
     failureDetail: failureDetail,
     processor: processor ?? this.processor,
+    model: model ?? this.model,
   );
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/strings/poc_strings.dart';
+import '../../../pose/presentation/pose_labels.dart';
 import '../controllers/pose_lab_state.dart';
 
 /// One test's scores: every drawing setting of the same run, side by side.
@@ -30,7 +31,7 @@ class PoseLabResultCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               PocStrings.poseLabSummary(
-                processor: result.processor.name.toUpperCase(),
+                processor: poseEngineLabel(result.processor, result.model),
                 perSecond: result.detectionsPerSecond,
                 latencyMs: result.detections.averageLatencyMs.round(),
                 handsLost: result.detections.handsMissingShare,
