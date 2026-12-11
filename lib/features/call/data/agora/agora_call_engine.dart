@@ -52,14 +52,24 @@ class AgoraCallEngine implements CallEngine {
     if (!_host.isInitialized) return;
     await _host.engine.leaveChannel();
     await _host.engine.stopPreview();
+    // A call left while muted would otherwise keep the mic silent for the
+    // next pre-call mic test.
+    await _host.engine.muteRecordingSignal(false);
   }
 
   @override
   Future<void> renewToken(String token) => _host.engine.renewToken(token);
 
+  /// Stops publishing (so the others see the mic-off icon) and also silences
+  /// the mic at its source: a shared video runs on its own connection, and
+  /// the voice leaked into that stream when only publishing was stopped.
+  /// The video's own sound comes from the media player, so it keeps playing.
   @override
-  Future<void> setMicMuted(bool muted) =>
-      _host.engine.muteLocalAudioStream(muted);
+  Future<void> setMicMuted(bool muted) async {
+    final engine = _host.engine;
+    await engine.muteLocalAudioStream(muted);
+    await engine.muteRecordingSignal(muted);
+  }
 
   @override
   Future<void> setCameraEnabled(bool enabled) =>
